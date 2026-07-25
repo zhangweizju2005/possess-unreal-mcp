@@ -8,6 +8,31 @@ as they land.
 > Origin: surfaced during the 2026-06 audio/options-menu work (verifying the asset
 > read/write actions on `manage_asset`).
 
+> **[ ] 2026-07-25 — call_actor_function: object-ref args silently import null.** Repro:
+> `SetOwner` with `arguments:["BP_CPP_Character0"]` (the label find_by_class itself reports) →
+> `argumentsApplied:1`, but Owner reads back null; the full object path
+> (`...:PersistentLevel.BP_CPP_Character_C_0`) resolves. Label/short-name lookup for object
+> params either isn't attempted or searches the wrong world — and failure is silent, which is
+> exactly the silent-null import class we purged elsewhere. Fail loud (UNRESOLVED_OBJECT_ARG)
+> or resolve labels via the same PIE-aware lookup control_actor uses.
+
+> **[ ] 2026-07-25 — possess is editor-world-only and bare repossess can no-op "successfully".**
+> After the player pawn got ejected mid-PIE, bare `possess` returned "Repossessed the player
+> pawn" but the controller's Pawn stayed null; `possess` with `actorName` (label AND object
+> name) → ACTOR_NOT_FOUND for an actor find_by_class sees in PIE. Lookup misses the PIE world
+> (same class as the fixed enforcement-wave PIE-lookup bugs), and the bare form should verify
+> Controller->GetPawn() != null before claiming success.
+
+> **[ ] 2026-07-25 — simulate_input can't drive mouse-bound game actions in PIE.**
+> `mouse_click` is handledBySlate at every coordinate tried (including 0.5,0.5) and never
+> routedToPIE — worse, blind Slate clicks can land on editor chrome (this session: almost
+> certainly the Eject toolbar button, which is what unpossessed the pawn). `key_down/key_up`
+> with `LeftMouseButton` DOES deliver to the PIE viewport but as a keyboard event, which
+> EnhancedInput mouse-button mappings never see — LMB-bound Attack never fired despite
+> handledByPIE:true. Net: no way to trigger a mouse-bound Enhanced Input action. Fix: route
+> mouse buttons through ProcessMouseButtonDown/UpEvent targeted at the PIE viewport (focus it
+> first), or inject via the EnhancedInput subsystem directly (InjectInputForAction).
+
 > **[ ] 2026-07-25 — no action to add collision object/trace channels.** Hit while building the
 > WeaponHitbox deflection channel for the game: a custom channel means writing
 > `[/Script/Engine.CollisionProfile] +DefaultChannelResponses=(Channel=ECC_GameTraceChannelN,...)`
