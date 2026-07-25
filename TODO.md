@@ -8,6 +8,15 @@ as they land.
 > Origin: surfaced during the 2026-06 audio/options-menu work (verifying the asset
 > read/write actions on `manage_asset`).
 
+> **[ ] 2026-07-25 — no action to add collision object/trace channels.** Hit while building the
+> WeaponHitbox deflection channel for the game: a custom channel means writing
+> `[/Script/Engine.CollisionProfile] +DefaultChannelResponses=(Channel=ECC_GameTraceChannelN,...)`
+> into Config/DefaultEngine.ini plus a profile reload; the bridge has zero collision-channel/
+> profile awareness (grep: no GameTraceChannel/CollisionProfile hits anywhere in the plugin).
+> Manual Project Settings was fine for the one-off. Candidate: an `add_collision_channel` action
+> (name, object|trace, default response) mirroring the settings panel — picks the first free
+> slot, returns the assigned ECC_GameTraceChannelN so the C++ alias can be written to match.
+
 > **[x] 2026-07-21 — journal-evidenced alias kills + 2 ergonomic gaps.** DONE same night
 > (Aaron's go): ~33 dead aliases deleted schema+handler together across the six exercised
 > tools (the 3 extras — control_actor/build_environment stragglers on shared handlers —
