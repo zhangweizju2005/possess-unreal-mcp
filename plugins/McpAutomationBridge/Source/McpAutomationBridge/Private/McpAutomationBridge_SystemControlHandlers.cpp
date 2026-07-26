@@ -302,7 +302,8 @@ bool McpHandlers::SystemControl::HandleSysBatch(UMcpAutomationBridgeSubsystem& S
             FString::Printf(TEXT("batch:%s.%s"), *ItemTool, *ItemAction),
             ItemMs, bResponded && bConsumed, false,
             (bResponded && !Sub.bSuccess) ? Sub.ErrorCode : FString(),
-            (bResponded && !Sub.bSuccess) ? Sub.Message : FString());
+            (bResponded && !Sub.bSuccess) ? Sub.Message : FString(),
+            SubId);
 
         bool bItemOk = false;
         if (bResponded)

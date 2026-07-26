@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Full time-accounting: rid + bytes + session report (2026-07-26)
+
+- **Journal completions now carry `rid` and `bytes`**; timing.jsonl rows carry
+  `rid` (batch items as `<parent>#<index>`). Joining the two decomposes every
+  call: journal `ms` (received→responded) − ledger `ms` (game-thread exec) ≈
+  queue wait (PIE loads, GC deferrals, modal parking — previously invisible);
+  `bytes` flags fat responses, which cost the *client* (context bloat slows the
+  agent's next think).
+- **`scripts/mcp_session_report.ps1`** — digests both ledgers into per-session
+  answers to "what's taking time": bridge p50/p95, queue-wait estimate, LLM
+  think-gaps (next arrival − last completion — the metric that dominates:
+  measured 99% of active time on the heaviest real session), gap buckets,
+  failure codes, slowest calls, fattest replies, and automatic batch-candidate
+  flagging (≥5 same-tool consecutive calls).
+
 ### Timing ledger carries failure details (2026-07-26)
 
 - **Failed requests now write `code` + `err` into their timing.jsonl row**

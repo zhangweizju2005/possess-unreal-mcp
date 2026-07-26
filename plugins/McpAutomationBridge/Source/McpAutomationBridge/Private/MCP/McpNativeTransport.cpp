@@ -59,13 +59,27 @@ namespace McpCallJournal
 
 static void Record(const FString& Tool, const FString& Action, bool bOk,
 	const FString& Code, const FString& Why, const TArray<FString>& ArgNames,
-	const TArray<FString>& Offending, double DurationMs, const FString& SessionId)
+	const TArray<FString>& Offending, double DurationMs, const FString& SessionId,
+	const FString& RequestId = FString(), int64 ResponseBytes = -1)
 {
 	TSharedPtr<FJsonObject> Line = MakeShared<FJsonObject>();
 	Line->SetStringField(TEXT("ts"), FDateTime::UtcNow().ToIso8601());
 	Line->SetStringField(TEXT("tool"), Tool);
 	Line->SetStringField(TEXT("action"), Action);
 	Line->SetBoolField(TEXT("ok"), bOk);
+	// rid joins this line to its timing.jsonl row: journal ms is the transport
+	// total (received→responded, queue wait included), the ledger's ms is
+	// game-thread execution — the difference is time spent parked. bytes is
+	// the serialized response size (fat responses slow the CLIENT: they bloat
+	// the agent's context and its next think).
+	if (!RequestId.IsEmpty())
+	{
+		Line->SetStringField(TEXT("rid"), RequestId);
+	}
+	if (ResponseBytes >= 0)
+	{
+		Line->SetNumberField(TEXT("bytes"), static_cast<double>(ResponseBytes));
+	}
 	if (!Code.IsEmpty())
 	{
 		Line->SetStringField(TEXT("code"), Code);
@@ -2405,7 +2419,8 @@ bool FMcpNativeTransport::CompletePendingRequest(
 
 		McpCallJournal::Record(CapturedToolName, Conn->Action, bCapturedSuccess,
 			ErrorCode, TEXT("handler"), Conn->ArgNames, {}, DurationMs,
-			CapturedSessionId);
+			CapturedSessionId, CapturedRequestId,
+			static_cast<int64>(ResponseBody.Len()));
 
 		PendingAsyncWrites.fetch_sub(1);
 	});

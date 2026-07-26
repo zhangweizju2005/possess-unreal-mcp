@@ -2094,6 +2094,7 @@ void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
                             const FString &Handler, double DurationMs,
                             bool bHandled, bool bEngineErrors,
                             const FString &ErrorCode = FString(),
-                            const FString &ErrorMessage = FString());
+                            const FString &ErrorMessage = FString(),
+                            const FString &RequestId = FString());
 
 #endif

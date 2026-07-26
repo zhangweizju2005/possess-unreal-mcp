@@ -24,7 +24,8 @@ void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
                             const FString &Handler, double DurationMs,
                             bool bHandled, bool bEngineErrors,
                             const FString &ErrorCode,
-                            const FString &ErrorMessage) {
+                            const FString &ErrorMessage,
+                            const FString &RequestId) {
   static const FString TimingPath =
       FPaths::ProjectSavedDir() / TEXT("McpAutomationBridge/timing.jsonl");
   // Rotate once per session so the ledger never grows unbounded.
@@ -35,6 +36,11 @@ void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
       IFileManager::Get().Move(*(TimingPath + TEXT(".old")), *TimingPath,
                                /*Replace=*/true);
     }
+  }
+  FString RidField;
+  if (!RequestId.IsEmpty()) {
+    RidField = FString::Printf(TEXT(",\"rid\":\"%s\""),
+                               *RequestId.ReplaceQuotesWithEscapedQuotes());
   }
   FString ErrorFields;
   if (!ErrorCode.IsEmpty()) {
@@ -57,14 +63,14 @@ void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
   }
   const FString Line = FString::Printf(
       TEXT("{\"ts\":\"%s\",\"tool\":\"%s\",\"action\":\"%s\",\"handler\":\"%s\","
-           "\"ms\":%.1f,\"ok\":%s,\"engineErrors\":%s%s}\n"),
+           "\"ms\":%.1f,\"ok\":%s,\"engineErrors\":%s%s%s}\n"),
       *FDateTime::UtcNow().ToIso8601(),
       *Tool.ReplaceQuotesWithEscapedQuotes(),
       *PayloadAction.ReplaceQuotesWithEscapedQuotes(),
       *Handler.ReplaceQuotesWithEscapedQuotes(), DurationMs,
       bHandled ? TEXT("true") : TEXT("false"),
       bEngineErrors ? TEXT("true") : TEXT("false"),
-      *ErrorFields);
+      *RidField, *ErrorFields);
   FFileHelper::SaveStringToFile(Line, *TimingPath,
                                 FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
                                 &IFileManager::Get(), FILEWRITE_Append);
@@ -208,7 +214,8 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
       }
       McpAppendRequestTiming(Action, PayloadAction, ConsumedHandlerLabel,
                              DurationMs, bDispatchHandled, bHadEngineErrors,
-                             LastResponseErrorCode, LastResponseErrorMessage);
+                             LastResponseErrorCode, LastResponseErrorMessage,
+                             RequestId);
     };
 
     try {
