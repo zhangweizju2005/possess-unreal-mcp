@@ -8,6 +8,19 @@ as they land.
 > Origin: surfaced during the 2026-06 audio/options-menu work (verifying the asset
 > read/write actions on `manage_asset`).
 
+> **[ ] 2026-07-25 — arrange_graph: full pass breaks the exec-spine convention; scoped pass
+> disagrees with it.** Repro: BP_AoE EventGraph. Full arrange's fixed point put the third exec
+> node (DealRadialDamage) at y=0 while its predecessors sat at y=180 — the exec wire kinks up a
+> tier, exactly the smoosh the tool exists to prevent — and re-running full arrange returns
+> byte-identical coordinates while its own layout report still lists 2 wires-through-nodes.
+> A scoped arrange over the same four nodes produced the correct level spine (all y=0, getter
+> tucked below), so scoped and full passes implement different Y policies. Second repro in the
+> same graph: the Tick chain's inline pure nodes (float+/float>= sitting between exec nodes)
+> cause through-node exec wires that neither pass can resolve (both return the input unchanged
+> while still reporting the violation). Full pass should keep exec successors on their
+> predecessor's row; a pass that reports violations in its own output should either fix them or
+> say it can't.
+
 > **[ ] 2026-07-25 — call_actor_function: object-ref args silently import null.** Repro:
 > `SetOwner` with `arguments:["BP_CPP_Character0"]` (the label find_by_class itself reports) →
 > `argumentsApplied:1`, but Owner reads back null; the full object path
