@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Per-request timing ledger (2026-07-26)
+
+- **Every dispatched request now appends one JSONL line to
+  `Saved/McpAutomationBridge/timing.jsonl`** — `ts`, `tool`, `action` (payload
+  sub-action), `handler`, `ms` (game-thread dispatch time), `ok`,
+  `engineErrors`. Rotates to `.old` past 10 MB (checked once per session). The
+  duration was already measured in `ProcessAutomationRequest`'s scope exit but
+  only visible at Verbose log level; now it's durable data, so "the MCP feels
+  slow" is answerable from the ledger instead of ad-hoc client-side timing.
+  Reading it: `ms` is Unreal's share; client wall time minus `ms` ≈ transport +
+  queue wait (PIE loads, GC deferrals, modals). Async kickoff handlers
+  (`run_ubt`) record only their synchronous portion.
+
 ### Runtime agent observability: manage_ai get_agent_state (2026-07-21)
 
 - **New `manage_ai get_agent_state`** — the runtime half of BT observability

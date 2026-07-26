@@ -1,13 +1,53 @@
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "MCP/McpCallRegistry.h"
 #include "MCP/McpNativeTransport.h"
 #include "McpAutomationBridgeGlobals.h"
 #include "McpAutomationBridgeHelpers.h"
 #include "McpAutomationBridgeSubsystem.h"
+#include "Misc/DateTime.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
+
+namespace {
+// Per-request timing ledger: one JSONL line per dispatched request, so slow
+// sessions can be diagnosed from data instead of ad-hoc client-side timing.
+// "ms" is game-thread dispatch time only — queue wait (PIE load, GC, modal)
+// and transport are not included, so (client wall time - ms) ≈ time the
+// request spent parked outside the handler. Async kickoff handlers (run_ubt)
+// record only their synchronous portion.
+void AppendMcpRequestTiming(const FString &Tool, const FString &PayloadAction,
+                            const FString &Handler, double DurationMs,
+                            bool bHandled, bool bEngineErrors) {
+  static const FString TimingPath =
+      FPaths::ProjectSavedDir() / TEXT("McpAutomationBridge/timing.jsonl");
+  // Rotate once per session so the ledger never grows unbounded.
+  static bool bRotationChecked = false;
+  if (!bRotationChecked) {
+    bRotationChecked = true;
+    if (IFileManager::Get().FileSize(*TimingPath) > 10 * 1024 * 1024) {
+      IFileManager::Get().Move(*(TimingPath + TEXT(".old")), *TimingPath,
+                               /*Replace=*/true);
+    }
+  }
+  const FString Line = FString::Printf(
+      TEXT("{\"ts\":\"%s\",\"tool\":\"%s\",\"action\":\"%s\",\"handler\":\"%s\","
+           "\"ms\":%.1f,\"ok\":%s,\"engineErrors\":%s}\n"),
+      *FDateTime::UtcNow().ToIso8601(),
+      *Tool.ReplaceQuotesWithEscapedQuotes(),
+      *PayloadAction.ReplaceQuotesWithEscapedQuotes(),
+      *Handler.ReplaceQuotesWithEscapedQuotes(), DurationMs,
+      bHandled ? TEXT("true") : TEXT("false"),
+      bEngineErrors ? TEXT("true") : TEXT("false"));
+  FFileHelper::SaveStringToFile(Line, *TimingPath,
+                                FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
+                                &IFileManager::Get(), FILEWRITE_Append);
+}
+} // namespace
 
 void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
     const FString &RequestId, const FString &Action,
@@ -75,6 +115,10 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
   bool bDispatchHandled = false;
   bool bErrorCaptureStarted = false;
   FString ConsumedHandlerLabel = TEXT("unknown-handler");
+  FString PayloadAction;
+  if (Payload.IsValid()) {
+    Payload->TryGetStringField(TEXT("action"), PayloadAction);
+  }
   const double DispatchStartSeconds = FPlatformTime::Seconds();
 
   auto HandleAndLog = [&](const TCHAR *HandlerLabel, auto &&Callable) -> bool {
@@ -139,6 +183,8 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
                     "RequestId=%s action='%s' (%.3f ms)"),
                *RequestId, *Action, DurationMs);
       }
+      AppendMcpRequestTiming(Action, PayloadAction, ConsumedHandlerLabel,
+                             DurationMs, bDispatchHandled, bHadEngineErrors);
     };
 
     try {
@@ -185,10 +231,6 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
       // The key is (tool, payload action). A miss — or a call that declines
       // by returning false — falls through to the UNKNOWN_ACTION error below.
       // ---------------------------------------------------------
-      FString PayloadAction;
-      if (Payload.IsValid()) {
-        Payload->TryGetStringField(TEXT("action"), PayloadAction);
-      }
       if (FMcpCall *Call = FMcpCallRegistry::Get().FindCall(Action, PayloadAction)) {
         const FString CallLabel = Action + TEXT(".") + PayloadAction;
         if (HandleAndLog(*CallLabel, [&]() {

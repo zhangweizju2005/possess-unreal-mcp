@@ -60,6 +60,64 @@ bridge is dogfooded against.
 > (name, object|trace, default response) mirroring the settings panel — picks the first free
 > slot, returns the assigned ECC_GameTraceChannelN so the C++ alias can be written to match.
 
+> **[ ] Found 2026-07-26 (MacGruber timing work, live repro): `live_coding_compile` with a
+> dead LiveCodingConsole hangs the game thread FOREVER — bricks the editor (kill required).**
+> The handler calls `LiveCoding->Compile(WaitForCompletion)`, a blocking game-thread wait
+> on the out-of-process console. If the console died since editor launch (window closed,
+> crash), the wait never returns: frame counter freezes, every MCP call parks to the 300s
+> reaper, editor goes Not Responding, and the only exit is force-kill + relaunch (with the
+> PackageRestoreData modal trap on the way back). Live repro: console spawned 05:26, gone
+> by 06:42; the compile request stalled the editor 8+ minutes until killed. On a fresh
+> session with a live console the same call worked perfectly (Success, ~patch in seconds).
+> Fix ideas: (1) pre-flight — refuse with LIVE_CODING_CONSOLE_DEAD if the process group's
+> console is gone (engine module state or process scan) instead of blocking; (2) bounded —
+> kick off with `ELiveCodingCompileFlags::None` and poll `IsCompiling()` against a deadline,
+> reporting InProgress rather than parking the game thread on WaitForCompletion.
+
+> **[ ] Found 2026-07-25 (MacGruber flipbook import, live repro): Interchange imports are
+> async, so `import_asset_tasks` via `execute_python` "succeeds" with nothing to show —
+> and automated re-imports trip a modal.** A 47-task PNG batch returned with
+> `imported_object_paths` empty and `load_asset` → None; the assets appeared in the
+> registry seconds later (the whole batch had silently queued). A follow-up import of an
+> existing name (default `replace_existing=false`) sent Interchange into
+> `FMessageDialog::Open` on the game thread (auto-dismissed this time; a real modal would
+> freeze the bridge — see the PackageRestoreData entry). Client-side workaround that
+> works: set `replace_existing=true` on every task and confirm completion by polling
+> `AssetRegistry.get_assets_by_path` counts, never `imported_object_paths`. Bridge fix
+> ideas: (1) docs — say "Interchange = async; imported_object_paths lies" in
+> `manage_asset import` + the execute_python guidance; (2) real — an import path that
+> calls `UInterchangeManager`'s blocking variant (or waits on the result container) and
+> only returns once assets are registered, with `replaceExisting` defaulted true under
+> `automated`.
+
+> **[ ] Found 2026-07-25 (same session): editor-asset APIs silently no-op during PIE —
+> bridge returns success while every result is empty.** With a PIE session running,
+> `EditorAssetLibrary.list_assets`/`load_asset`/`save_asset` fail with only a log-side
+> `LogUtils: Error: The Editor is currently in a play mode.`; the python call itself
+> raises nothing, so the bridge response is `success:true` with []/None payloads. Cost a
+> full false-negative diagnosis pass ("BATCH_OK 0" on 47 assets that actually imported).
+> Fix: bridge already knows PIE state — when a `system_control execute_python` or
+> `manage_asset` call runs during PIE, attach a `warning: "PIE active — editor-asset APIs
+> unavailable"` to the response (and/or the execute_python wrapper could scan for the
+> LogUtils error line the way engine-error detection already does).
+
+> **[ ] Found 2026-07-25 (MacGruber UI-verify sessions): `screenshot`'s published schema
+> doesn't state the no-UMG limitation, so LLM clients conclude UI capture is impossible.**
+> The capture is `FViewport::ReadPixels` of the scene render — UMG/Slate is never in it
+> (known; see 2026-06-06 entry "offscreen-composite" note) — but nothing in the action's
+> description says so, and at least one working session flatly reported "can't screenshot
+> the UI" despite a verified workaround existing (PIE `execute_python` →
+> `unreal.SystemLibrary.execute_console_command(game_world, "Screenshot showui filename=x")`
+> → `Saved/Screenshots/WindowsEditor/x00000.png`; whole editor window, PIE viewport
+> top-left; bare `Shot ShowUI` via execute_command fails — wrong exec context). Two-part
+> fix: (1) cheap, docs-only — state "scene render only, no UMG/Slate" in the `screenshot`
+> schema description and point at the showui recipe (maybe also echo it in the response
+> when PIE is active); (2) real feature — an `includeUI:true` composite path (Slate
+> window/widget capture or offscreen render target scoped to the PIE viewport) so the
+> capture is UI-inclusive AND cropped to the game view, retiring the whole-window
+> workaround. Part 1 kills the "LLM thinks it can't" failure on its own.
+
+
 > **[x] 2026-07-21 — journal-evidenced alias kills + 2 ergonomic gaps.** DONE same night
 > (Aaron's go): ~33 dead aliases deleted schema+handler together across the six exercised
 > tools (the 3 extras — control_actor/build_environment stragglers on shared handlers —
