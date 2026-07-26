@@ -39,12 +39,17 @@ void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
   FString ErrorFields;
   if (!ErrorCode.IsEmpty()) {
     // Single line, quotes escaped, newlines flattened — tracebacks stay
-    // greppable without breaking the JSONL framing.
-    FString Msg = ErrorMessage.Left(600)
-                      .Replace(TEXT("\r"), TEXT(" "))
-                      .Replace(TEXT("\n"), TEXT(" "))
-                      .Replace(TEXT("\t"), TEXT(" "))
-                      .Replace(TEXT("\\"), TEXT("/"));
+    // greppable without breaking the JSONL framing. Keep the TAIL of long
+    // messages: a python traceback's exception line is at the end, and the
+    // head is boilerplate exec-wrapper frames (live lesson, first night out).
+    FString Msg = ErrorMessage;
+    if (Msg.Len() > 600) {
+      Msg = TEXT("[...]") + Msg.Right(600);
+    }
+    Msg = Msg.Replace(TEXT("\r"), TEXT(" "))
+              .Replace(TEXT("\n"), TEXT(" "))
+              .Replace(TEXT("\t"), TEXT(" "))
+              .Replace(TEXT("\\"), TEXT("/"));
     ErrorFields = FString::Printf(
         TEXT(",\"code\":\"%s\",\"err\":\"%s\""),
         *ErrorCode.ReplaceQuotesWithEscapedQuotes(),
