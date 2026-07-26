@@ -330,6 +330,34 @@ public:
   void MarkRequestDeferred(const FString &RequestId) { DeferredRequestIds.Add(RequestId); }
   TSet<FString> DeferredRequestIds;
 
+  // --- Batch sub-call capture (system_control.batch) -----------------------
+  // The batch handler runs sub-calls with synthetic RequestIds the transport
+  // has never seen. Registering an id here makes SendAutomationResponse stash
+  // the post-fold effective response (so ENGINE_ERROR conversion and message
+  // sanitization behave exactly as for standalone calls) instead of routing
+  // it. Game thread only — batch and its sub-handlers are synchronous.
+  struct FMcpStashedSubResponse {
+    bool bSuccess = false;
+    FString Message;
+    TSharedPtr<FJsonObject> Result;
+    FString ErrorCode;
+  };
+  void BeginBatchCapture(const FString &SubRequestId) {
+    BatchCaptureIds.Add(SubRequestId);
+  }
+  /** Always un-registers the id; returns true if a response was stashed. */
+  bool TakeBatchCapture(const FString &SubRequestId, FMcpStashedSubResponse &Out) {
+    BatchCaptureIds.Remove(SubRequestId);
+    if (FMcpStashedSubResponse *Found = BatchCapturedResponses.Find(SubRequestId)) {
+      Out = *Found;
+      BatchCapturedResponses.Remove(SubRequestId);
+      return true;
+    }
+    return false;
+  }
+  TSet<FString> BatchCaptureIds;
+  TMap<FString, FMcpStashedSubResponse> BatchCapturedResponses;
+
   // Active Log Device
   TSharedPtr<FOutputDevice> LogCaptureDevice;
 

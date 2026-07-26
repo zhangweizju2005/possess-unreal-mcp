@@ -256,6 +256,32 @@ static void S_RunBenchmark(FMcpSchemaBuilder& B)
 	 .String(TEXT("type"), TEXT("run_benchmark: benchmark type — all (default) | gpu."));
 }
 
+// ─── batch ───────────────────────────────────────────────────────────────────
+// N typed sub-calls in one request — the round-trip collapser. Items face the
+// same per-action decl validation as standalone calls (the transport loops the
+// checker over them before dispatch) and execute through the same registry
+// path; responses are captured per item via the subsystem's batch-capture seam.
+// Deferring actions (manage_asset.import, control_editor.open_level,
+// system_control.run_benchmark) and nested batch reject at validation time.
+static void S_Batch(FMcpSchemaBuilder& B)
+{
+	B.ArrayOfObjects(TEXT("calls"),
+		TEXT("batch: up to 64 sub-calls, each {tool, action, params}, executed in order on "
+		     "the game thread; per-item results (success/message/errorCode/data/ms) return "
+		     "in 'results'. For many SMALL calls — a batch holds the game thread for its "
+		     "whole duration, so don't stack heavy ops. Async actions and nested batch are "
+		     "rejected."),
+		[](FMcpSchemaBuilder& Item)
+		{
+			Item.String(TEXT("tool"), TEXT("Tool name, e.g. control_actor"))
+			    .String(TEXT("action"), TEXT("Action within that tool"))
+			    .Object(TEXT("params"), TEXT("The action's params, exactly as a standalone call's arguments (without 'action')"))
+			    .Required({TEXT("tool"), TEXT("action")});
+		})
+	 .Bool(TEXT("stopOnError"), TEXT("batch: stop at the first failed item and mark the rest skipped (default true)."))
+	 .Required({TEXT("calls")});
+}
+
 // ─── Classes ─────────────────────────────────────────────────────────────────
 // Flags are explicit and complete per action — this family is mixed: the log
 // actions and the console/config delegations run in non-editor builds (their
@@ -336,6 +362,9 @@ MCP_SC_CALL(ConfigureWorldPartition, "configure_world_partition", McpHandlers::S
 MCP_SC_CALL(MergeActors, "merge_actors", McpHandlers::SystemControl::HandlePerfMergeActors, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
 MCP_SC_CALL(RunBenchmark, "run_benchmark", McpHandlers::SystemControl::HandlePerfRunBenchmark, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
 
+// Meta-dispatch (McpAutomationBridge_SystemControlHandlers.cpp)
+MCP_SC_CALL(Batch, "batch", McpHandlers::SystemControl::HandleSysBatch, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
+
 #undef MCP_SC_CALL
 
 } // namespace McpCalls::SystemControl
@@ -384,4 +413,5 @@ void McpRegisterSystemControlCalls()
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_ConfigureWorldPartition>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_MergeActors>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_RunBenchmark>());
+	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_Batch>());
 }

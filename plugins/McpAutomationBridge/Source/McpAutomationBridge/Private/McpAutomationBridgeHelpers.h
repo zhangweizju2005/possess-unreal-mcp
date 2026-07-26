@@ -2073,12 +2073,22 @@ static inline bool DoesParentDirectoryExist(const FString& AssetPath) {
   if (ParentPath.IsEmpty()) {
     return false;
   }
-  
+
   // Check if parent exists on disk
   return DoesAssetDirectoryExistOnDisk(ParentPath);
 #else
   return false;
 #endif
 }
+
+/**
+ * Append one row to the per-request timing ledger
+ * (Saved/McpAutomationBridge/timing.jsonl). Defined in
+ * McpAutomationBridge_ProcessRequest.cpp; the batch handler also calls it so
+ * every sub-call gets its own row (handler label "batch:<tool>.<action>").
+ */
+void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
+                            const FString &Handler, double DurationMs,
+                            bool bHandled, bool bEngineErrors);
 
 #endif

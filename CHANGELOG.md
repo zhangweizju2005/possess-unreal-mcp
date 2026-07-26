@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### system_control batch — N typed sub-calls in one request (2026-07-26)
+
+- **New `system_control.batch`**: `calls: [{tool, action, params}...]` (≤64,
+  mixed tools) executes in order on the game thread, one HTTP round-trip.
+  Motivation is data, not vibes: 622-call log analysis shows agent round-trip
+  p50 ≈ 10.4s vs bridge p50 ≈ 0.06s, so call count is the only lever that
+  matters — and unlike an `execute_python` mega-script, batch keeps every
+  safety layer. Per-item results `{success, message, errorCode?, data?, ms}`
+  plus `succeeded/failed/stoppedAtIndex`; `stopOnError` (default true) marks
+  the remainder `skipped`.
+- **Same validation as standalone calls, by construction**: `HandleToolsCall`'s
+  per-action decl checks now run over "validation units" (the outer call +
+  each batch item), so foreign-param / missing-required / required-group /
+  nested-walk rejections — and per-item `bypassParamCheck` — hit batch items
+  through the *same code*, not a copy. Any invalid item rejects the whole
+  batch up-front (atomic). Non-batchable items reject at validation too:
+  the three deferring actions (`manage_asset.import`,
+  `control_editor.open_level`, `system_control.run_benchmark`) and nested
+  batch (`NOT_BATCHABLE`), unknown items (`UNKNOWN_ACTION`).
+- **Same response semantics**: sub-calls run through the registry under
+  synthetic RequestIds; `SendAutomationResponse` stashes their post-fold
+  effective responses (batch-capture seam), so ENGINE_ERROR conversion and
+  message sanitization behave exactly as standalone, with
+  `ClearCapturedErrors()` between items for correct attribution. Each item
+  writes its own timing-ledger row (`batch:<tool>.<action>`).
+
 ### Per-request timing ledger (2026-07-26)
 
 - **Every dispatched request now appends one JSONL line to

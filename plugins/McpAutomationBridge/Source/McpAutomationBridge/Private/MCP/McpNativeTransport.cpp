@@ -1387,6 +1387,26 @@ int32 FMcpNativeTransport::GetTotalToolCount() const
 
 // ─── Tools Call (park connection until GameThread handler completes) ────────
 
+// Actions that cannot run inside system_control.batch: they complete their
+// request asynchronously (MarkRequestDeferred) — a batch needs synchronous
+// per-item responses — or are batch itself (no nesting).
+static bool McpIsBatchableCall(const FString& Tool, const FString& Action, FString& OutWhy)
+{
+	if (Tool == TEXT("system_control") && Action == TEXT("batch"))
+	{
+		OutWhy = TEXT("nested batch is not allowed");
+		return false;
+	}
+	if ((Tool == TEXT("manage_asset") && Action == TEXT("import")) ||
+		(Tool == TEXT("control_editor") && Action == TEXT("open_level")) ||
+		(Tool == TEXT("system_control") && Action == TEXT("run_benchmark")))
+	{
+		OutWhy = TEXT("the action completes asynchronously (deferred response) and cannot run in a batch — call it standalone");
+		return false;
+	}
+	return true;
+}
+
 void FMcpNativeTransport::HandleToolsCall(
 	const TSharedPtr<FJsonObject>& Params, const TSharedPtr<FJsonValue>& Id,
 	FSocket* ClientSocket, const FString& SessionId, const FString& CorsOrigin)
@@ -1721,6 +1741,94 @@ void FMcpNativeTransport::HandleToolsCall(
 	// (bypassParamCheck:true → proceed, findings ride the response as
 	// paramWarnings) and routes the fix back to the repo.
 	TArray<FString> BypassedParamWarnings;
+
+	// Validation units: unit 0 is the outer call; a system_control.batch call
+	// adds one unit per item, so every sub-call faces the SAME per-action decl
+	// checks as a standalone call before anything dispatches. Batchability
+	// (registry existence, no deferring actions, no nesting) is checked during
+	// unit construction — a bad item rejects the whole batch up-front.
+	struct FMcpValidationUnit
+	{
+		FString Tool;
+		FString Action;
+		TSharedPtr<FJsonObject> Args;
+	};
+	TArray<FMcpValidationUnit> ValidationUnits;
+	{
+		FString OuterAction;
+		if (Arguments.IsValid())
+		{
+			Arguments->TryGetStringField(TEXT("action"), OuterAction);
+		}
+		ValidationUnits.Add({ToolName, OuterAction, Arguments});
+		const TArray<TSharedPtr<FJsonValue>>* BatchCalls = nullptr;
+		if (ToolName == TEXT("system_control") && OuterAction == TEXT("batch") &&
+			Arguments.IsValid() && Arguments->TryGetArrayField(TEXT("calls"), BatchCalls))
+		{
+			for (int32 ItemIndex = 0; ItemIndex < BatchCalls->Num(); ++ItemIndex)
+			{
+				const TSharedPtr<FJsonObject>* Item = nullptr;
+				if (!(*BatchCalls)[ItemIndex]->TryGetObject(Item))
+				{
+					continue; // unit 0's nested-kind check rejects non-object items
+				}
+				FString ItemTool, ItemAction;
+				(*Item)->TryGetStringField(TEXT("tool"), ItemTool);
+				(*Item)->TryGetStringField(TEXT("action"), ItemAction);
+				if (ItemTool.IsEmpty() || ItemAction.IsEmpty())
+				{
+					continue; // unit 0's nested-required check rejects these
+				}
+				FString NotBatchableWhy;
+				const bool bKnown = FMcpCallRegistry::Get().FindCall(ItemTool, ItemAction) != nullptr;
+				if (!bKnown || !McpIsBatchableCall(ItemTool, ItemAction, NotBatchableWhy))
+				{
+					const FString Message = bKnown
+						? FString::Printf(TEXT("batch calls[%d] (%s.%s): %s"),
+							ItemIndex, *ItemTool, *ItemAction, *NotBatchableWhy)
+						: FString::Printf(TEXT("batch calls[%d]: no call registered for '%s.%s'"),
+							ItemIndex, *ItemTool, *ItemAction);
+					const TCHAR* Code = bKnown ? TEXT("NOT_BATCHABLE") : TEXT("UNKNOWN_ACTION");
+					JournalReject(ItemAction, Code,
+						bKnown ? TEXT("not_batchable") : TEXT("unknown_action"),
+						{FString::Printf(TEXT("%s.%s"), *ItemTool, *ItemAction)});
+					UE_LOG(LogMcpNativeTransport, Warning,
+						TEXT("tools/call rejected (batch item): %s"), *Message);
+					TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+					Details->SetNumberField(TEXT("itemIndex"), ItemIndex);
+					Details->SetStringField(TEXT("tool"), ItemTool);
+					Details->SetStringField(TEXT("action"), ItemAction);
+					TSharedPtr<FJsonObject> ToolResult = FMcpJsonRpc::BuildToolResult(
+						false, Message, Details, Code);
+					FString Body = FMcpJsonRpc::BuildResponse(Id, ToolResult);
+					SendHttpResponse(ClientSocket, 200, TEXT("application/json"), Body, {}, CorsOrigin);
+					ClientSocket->Close();
+					if (SocketSub) SocketSub->DestroySocket(ClientSocket);
+					return;
+				}
+				TSharedPtr<FJsonObject> ItemArgs = MakeShared<FJsonObject>();
+				const TSharedPtr<FJsonObject>* ItemParams = nullptr;
+				if ((*Item)->TryGetObjectField(TEXT("params"), ItemParams))
+				{
+					for (const auto& Pair : (*ItemParams)->Values)
+					{
+						ItemArgs->SetField(Pair.Key, Pair.Value);
+					}
+				}
+				ItemArgs->SetStringField(TEXT("action"), ItemAction);
+				ValidationUnits.Add({ItemTool, ItemAction, ItemArgs});
+			}
+		}
+	}
+	// The check blocks below read ToolName/Arguments directly; swap each unit
+	// in and restore after the loop. Any reject path returns out of the whole
+	// request, so a batch with one invalid item runs nothing (atomic).
+	const FString SavedToolName = ToolName;
+	const TSharedPtr<FJsonObject> SavedArguments = Arguments;
+	for (const FMcpValidationUnit& Unit : ValidationUnits)
+	{
+	ToolName = Unit.Tool;
+	Arguments = Unit.Args;
 	if (Arguments.IsValid())
 	{
 		FString ActionValue;
@@ -2100,6 +2208,9 @@ void FMcpNativeTransport::HandleToolsCall(
 			}
 		}
 	}
+	}
+	ToolName = SavedToolName;
+	Arguments = SavedArguments;
 
 	if (!FMcpToolRegistry::Get().FindTool(ToolName))
 	{

@@ -906,6 +906,20 @@ void UMcpAutomationBridgeSubsystem::SendAutomationResponse(
     EffectiveMessage = SanitizeHandlerMessageForResponse(EffectiveMessage);
   }
 
+  // Batch sub-call interception: the batch handler registered this synthetic
+  // RequestId, so stash the effective (post-fold, post-sanitize) response for
+  // per-item assembly instead of routing it to the transport.
+  if (IsInGameThread() && BatchCaptureIds.Contains(RequestId))
+  {
+    FMcpStashedSubResponse Stash;
+    Stash.bSuccess = bEffectiveSuccess;
+    Stash.Message = EffectiveMessage;
+    Stash.Result = EffectiveResult;
+    Stash.ErrorCode = EffectiveErrorCode;
+    BatchCapturedResponses.Add(RequestId, MoveTemp(Stash));
+    return;
+  }
+
   // When handlers omit Origin (default Unspecified), use the stored
   // CurrentRequestOrigin from the active ProcessAutomationRequest call. A live
   // native pending request is authoritative when even that is stale.

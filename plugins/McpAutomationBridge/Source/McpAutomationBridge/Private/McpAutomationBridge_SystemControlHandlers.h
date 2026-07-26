@@ -14,6 +14,8 @@ class UMcpAutomationBridgeSubsystem;
 
 namespace McpHandlers::SystemControl
 {
+bool HandleSysBatch(UMcpAutomationBridgeSubsystem& S, const FString& RequestId,
+                          const TSharedPtr<FJsonObject>& Payload, FMcpResponseHandle Socket);
 bool HandleSysGenerateTestStub(UMcpAutomationBridgeSubsystem& S, const FString& RequestId,
                           const TSharedPtr<FJsonObject>& Payload, FMcpResponseHandle Socket);
 bool HandleSysLiveCodingCompile(UMcpAutomationBridgeSubsystem& S, const FString& RequestId,

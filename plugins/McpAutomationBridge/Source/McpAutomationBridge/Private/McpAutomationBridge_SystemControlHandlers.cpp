@@ -6,6 +6,8 @@
 #include "McpAutomationBridgeHelpers.h"
 #include "McpAutomationBridgeSubsystem.h"
 #include "McpAutomationBridge_SystemControlHandlers.h"
+#include "MCP/McpCallRegistry.h"        // batch: sub-call dispatch through the registry
+#include "HAL/PlatformTime.h"           // batch: per-item ms for the timing ledger
 #include "McpAutomationBridge_InsightsHandlers.h"
 #include "McpAutomationBridge_ConsoleCommandHandlers.h"
 
@@ -189,6 +191,180 @@ bool McpHandlers::SystemControl::HandleSysStartSession(UMcpAutomationBridgeSubsy
     const FString &RequestId, const TSharedPtr<FJsonObject> &Payload,
     FMcpResponseHandle RequestingSocket) {
     return HandleInsightsAction(S, RequestId, TEXT("manage_insights"), Payload, RequestingSocket);
+}
+
+// batch — N typed sub-calls in one request. The transport already validated
+// every item against its per-action decl (identical checks to standalone
+// calls) and rejected non-batchable actions, so this handler is pure
+// dispatch: each item runs through the same registry path as a standalone
+// request under a synthetic RequestId whose response the subsystem's
+// batch-capture seam stashes (post ENGINE_ERROR fold) instead of routing.
+// Engine-error capture is reset per item so failures attribute to the item
+// that logged them; each item also gets its own timing-ledger row.
+bool McpHandlers::SystemControl::HandleSysBatch(UMcpAutomationBridgeSubsystem& S,
+    const FString &RequestId, const TSharedPtr<FJsonObject> &Payload,
+    FMcpResponseHandle RequestingSocket)
+{
+    const TArray<TSharedPtr<FJsonValue>>* Calls = nullptr;
+    if (!Payload.IsValid() || !Payload->TryGetArrayField(TEXT("calls"), Calls) ||
+        Calls->Num() == 0)
+    {
+        S.SendAutomationError(RequestingSocket, RequestId,
+            TEXT("batch requires a non-empty 'calls' array of {tool, action, params}"),
+            TEXT("INVALID_PARAMS"));
+        return true;
+    }
+    constexpr int32 MaxBatchItems = 64;
+    if (Calls->Num() > MaxBatchItems)
+    {
+        S.SendAutomationError(RequestingSocket, RequestId,
+            FString::Printf(TEXT("batch is capped at %d items (got %d) — a batch holds "
+                                 "the game thread for its whole duration; split the work"),
+                            MaxBatchItems, Calls->Num()),
+            TEXT("INVALID_PARAMS"));
+        return true;
+    }
+    bool bStopOnError = true;
+    Payload->TryGetBoolField(TEXT("stopOnError"), bStopOnError);
+
+    TArray<TSharedPtr<FJsonValue>> Results;
+    int32 Succeeded = 0;
+    int32 Failed = 0;
+    int32 StoppedAt = -1;
+    for (int32 Index = 0; Index < Calls->Num(); ++Index)
+    {
+        TSharedPtr<FJsonObject> ItemResult = MakeShared<FJsonObject>();
+        if (StoppedAt >= 0)
+        {
+            ItemResult->SetBoolField(TEXT("skipped"), true);
+            Results.Add(MakeShared<FJsonValueObject>(ItemResult));
+            continue;
+        }
+
+        const TSharedPtr<FJsonObject>* Item = nullptr;
+        FString ItemTool, ItemAction;
+        if ((*Calls)[Index]->TryGetObject(Item))
+        {
+            (*Item)->TryGetStringField(TEXT("tool"), ItemTool);
+            (*Item)->TryGetStringField(TEXT("action"), ItemAction);
+        }
+        ItemResult->SetStringField(TEXT("tool"), ItemTool);
+        ItemResult->SetStringField(TEXT("action"), ItemAction);
+
+        FMcpCall* Call = (ItemTool.IsEmpty() || ItemAction.IsEmpty())
+            ? nullptr
+            : FMcpCallRegistry::Get().FindCall(ItemTool, ItemAction);
+        if (!Call)
+        {
+            ItemResult->SetBoolField(TEXT("success"), false);
+            ItemResult->SetStringField(TEXT("errorCode"), TEXT("UNKNOWN_ACTION"));
+            ItemResult->SetStringField(TEXT("message"),
+                FString::Printf(TEXT("no call registered for '%s.%s'"), *ItemTool, *ItemAction));
+            ++Failed;
+            if (bStopOnError) { StoppedAt = Index; }
+            Results.Add(MakeShared<FJsonValueObject>(ItemResult));
+            continue;
+        }
+
+        // Rebuild the payload a standalone call would have received: the item's
+        // params plus the action mirrored both ways (shared handlers dispatch on
+        // the payload action, exactly like the transport's normalization).
+        TSharedPtr<FJsonObject> ItemParams = MakeShared<FJsonObject>();
+        const TSharedPtr<FJsonObject>* ParamsField = nullptr;
+        if ((*Item)->TryGetObjectField(TEXT("params"), ParamsField))
+        {
+            for (const auto& Pair : (*ParamsField)->Values)
+            {
+                ItemParams->SetField(Pair.Key, Pair.Value);
+            }
+        }
+        ItemParams->SetStringField(TEXT("action"), ItemAction);
+        ItemParams->SetStringField(TEXT("subAction"), ItemAction);
+
+        const FString SubId = FString::Printf(TEXT("%s#%d"), *RequestId, Index);
+        S.ClearCapturedErrors();
+        S.BeginBatchCapture(SubId);
+        const double ItemStart = FPlatformTime::Seconds();
+        bool bConsumed = false;
+        FString ExceptionMsg;
+        try
+        {
+            bConsumed = Call->Execute(S, SubId, ItemParams, RequestingSocket);
+        }
+        catch (const std::exception& E) { ExceptionMsg = ANSI_TO_TCHAR(E.what()); }
+        catch (...)                     { ExceptionMsg = TEXT("unknown exception"); }
+        const double ItemMs = (FPlatformTime::Seconds() - ItemStart) * 1000.0;
+        S.DeferredRequestIds.Remove(SubId);
+
+        UMcpAutomationBridgeSubsystem::FMcpStashedSubResponse Sub;
+        const bool bResponded = S.TakeBatchCapture(SubId, Sub);
+        McpAppendRequestTiming(ItemTool, ItemAction,
+            FString::Printf(TEXT("batch:%s.%s"), *ItemTool, *ItemAction),
+            ItemMs, bResponded && bConsumed, false);
+
+        bool bItemOk = false;
+        if (bResponded)
+        {
+            bItemOk = Sub.bSuccess;
+            ItemResult->SetBoolField(TEXT("success"), Sub.bSuccess);
+            ItemResult->SetStringField(TEXT("message"), Sub.Message);
+            if (!Sub.bSuccess && !Sub.ErrorCode.IsEmpty())
+            {
+                ItemResult->SetStringField(TEXT("errorCode"), Sub.ErrorCode);
+            }
+            if (Sub.Result.IsValid())
+            {
+                ItemResult->SetObjectField(TEXT("data"), Sub.Result);
+            }
+        }
+        else
+        {
+            // Deny-listed actions never reach here (transport rejects them),
+            // so no synchronous response means an exception, an undeclared
+            // deferral, or a handler that declined the request.
+            ItemResult->SetBoolField(TEXT("success"), false);
+            ItemResult->SetStringField(TEXT("errorCode"),
+                ExceptionMsg.IsEmpty() ? TEXT("NOT_BATCHABLE_OR_NO_RESPONSE")
+                                       : TEXT("INTERNAL_ERROR"));
+            ItemResult->SetStringField(TEXT("message"),
+                !ExceptionMsg.IsEmpty()
+                    ? FString::Printf(TEXT("exception: %s"), *ExceptionMsg)
+                    : FString::Printf(
+                          TEXT("%s.%s %s — run it as a standalone call instead"),
+                          *ItemTool, *ItemAction,
+                          bConsumed ? TEXT("did not respond synchronously")
+                                    : TEXT("declined the request")));
+        }
+        ItemResult->SetNumberField(TEXT("ms"), ItemMs);
+        if (bItemOk) { ++Succeeded; }
+        else
+        {
+            ++Failed;
+            if (bStopOnError) { StoppedAt = Index; }
+        }
+        Results.Add(MakeShared<FJsonValueObject>(ItemResult));
+    }
+
+    // Per-item folding already attributed engine errors to their items; clear
+    // so the batch envelope doesn't re-fold the last item's errors as its own.
+    S.ClearCapturedErrors();
+
+    TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+    Data->SetArrayField(TEXT("results"), Results);
+    Data->SetNumberField(TEXT("succeeded"), Succeeded);
+    Data->SetNumberField(TEXT("failed"), Failed);
+    if (StoppedAt >= 0)
+    {
+        Data->SetNumberField(TEXT("stoppedAtIndex"), StoppedAt);
+    }
+    const FString StoppedClause = (StoppedAt >= 0)
+        ? FString::Printf(TEXT(" (stopped at item %d)"), StoppedAt)
+        : FString();
+    S.SendAutomationResponse(RequestingSocket, RequestId, Failed == 0,
+        FString::Printf(TEXT("batch: %d/%d succeeded%s"), Succeeded, Calls->Num(),
+                        *StoppedClause),
+        Data);
+    return true;
 }
 
 // Trigger a Live Coding compile + patch of the running editor so .cpp-body

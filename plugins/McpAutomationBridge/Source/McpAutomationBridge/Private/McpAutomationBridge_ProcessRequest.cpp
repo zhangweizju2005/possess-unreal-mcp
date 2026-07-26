@@ -13,14 +13,14 @@
 #include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
 
-namespace {
 // Per-request timing ledger: one JSONL line per dispatched request, so slow
 // sessions can be diagnosed from data instead of ad-hoc client-side timing.
 // "ms" is game-thread dispatch time only — queue wait (PIE load, GC, modal)
 // and transport are not included, so (client wall time - ms) ≈ time the
 // request spent parked outside the handler. Async kickoff handlers (run_ubt)
-// record only their synchronous portion.
-void AppendMcpRequestTiming(const FString &Tool, const FString &PayloadAction,
+// record only their synchronous portion. Declared in
+// McpAutomationBridgeHelpers.h; the batch handler writes per-item rows too.
+void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
                             const FString &Handler, double DurationMs,
                             bool bHandled, bool bEngineErrors) {
   static const FString TimingPath =
@@ -47,7 +47,6 @@ void AppendMcpRequestTiming(const FString &Tool, const FString &PayloadAction,
                                 FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
                                 &IFileManager::Get(), FILEWRITE_Append);
 }
-} // namespace
 
 void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
     const FString &RequestId, const FString &Action,
@@ -183,7 +182,7 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
                     "RequestId=%s action='%s' (%.3f ms)"),
                *RequestId, *Action, DurationMs);
       }
-      AppendMcpRequestTiming(Action, PayloadAction, ConsumedHandlerLabel,
+      McpAppendRequestTiming(Action, PayloadAction, ConsumedHandlerLabel,
                              DurationMs, bDispatchHandled, bHadEngineErrors);
     };
 
