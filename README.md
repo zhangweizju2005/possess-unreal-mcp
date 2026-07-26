@@ -1,8 +1,10 @@
-# MCP Automation Bridge — Unreal Engine (native)
+# Possess — a native MCP server inside Unreal Engine
 
-A Model Context Protocol (MCP) server built **directly into a C++ Unreal Engine editor plugin**.
-AI clients (Claude Code, Cursor, VS Code) connect over plain HTTP straight to the running editor —
-there is no Node/TypeScript bridge process and no SSE (pure request → response).
+**Possess your editor.** In Unreal, a controller *possesses* a pawn to take control of it;
+Possess lets an AI client do the same to the editor. It's a Model Context Protocol (MCP) server
+built **directly into a C++ Unreal Engine editor plugin** — AI clients (Claude Code, Cursor,
+VS Code) connect over plain HTTP straight to the running editor. No Node/Python/.NET sidecar
+process, no SSE: the editor itself is the server (pure request → response).
 
 **What an AI client can do with it:**
 
