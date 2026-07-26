@@ -17,7 +17,10 @@ as they land.
 > tucked below), so scoped and full passes implement different Y policies. Second repro in the
 > same graph: the Tick chain's inline pure nodes (float+/float>= sitting between exec nodes)
 > cause through-node exec wires that neither pass can resolve (both return the input unchanged
-> while still reporting the violation). Full pass should keep exec successors on their
+> while still reporting the violation). Third symptom, same chain: straight-line exec successors
+> land on three different rows — Tick y=786 -> SetTimeAlive y=810 -> Branch y=810 -> DestroyActor
+> y=900 (and the feeding float>= sits at 834, above Branch) — so the exec wire visibly kinks at
+> every hop even where no pure node is in the way. Full pass should keep exec successors on their
 > predecessor's row; a pass that reports violations in its own output should either fix them or
 > say it can't.
 
