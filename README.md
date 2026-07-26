@@ -4,10 +4,27 @@ A Model Context Protocol (MCP) server built **directly into a C++ Unreal Engine 
 AI clients (Claude Code, Cursor, VS Code) connect over plain HTTP straight to the running editor —
 there is no Node/TypeScript bridge process and no SSE (pure request → response).
 
-> **Native-only fork.** The upstream TypeScript MCP server (`src/`, Node tooling, tests, CI) has been
-> removed; the C++ plugin in [`plugins/McpAutomationBridge/`](plugins/McpAutomationBridge/) is the whole
-> product. Upstream — with the TypeScript bridge — remains at `ChiR24/Unreal_mcp` (the `upstream` remote)
-> if a piece of it is ever wanted back (`git checkout upstream/dev -- <path>`).
+**What an AI client can do with it:**
+
+- **Author Blueprints for real** — add/wire nodes, functions, variables, components; set CDO and
+  SCS-template defaults (writes propagate to loaded instances); auto-arrange graphs.
+- **Drive the editor and PIE** — spawn/possess/inspect actors, start/stop PIE, read live Behavior
+  Tree and Blackboard state off a running agent while the game simulates.
+- **Author content, not just tweak it** — materials (node graphs, decals), animation montages with
+  AnimNotify→event wiring, Niagara systems, Enhanced Input actions/mappings, collision channels.
+- **Build its own C++** — hot-patch `.cpp` changes into the running editor via Live Coding, or fire
+  full UBT builds and poll structured compiler errors back.
+- **Fail loudly** — typed parameters with boundary validation, strict property import, fail-in-place
+  setters with applied/failed receipts. Silent no-ops are treated as bugs, and ~1,000 actions are
+  certified against their schemas at boot.
+
+Developed and dogfooded daily on **UE 5.7** while building a real action-combat game — most actions
+have been exercised in anger, and the 3,500-line [TODO.md](TODO.md) is the raw bug/fix journal of that.
+
+> **Origin note.** This began as a fork of `ChiR24/Unreal_mcp` but has fully diverged: the upstream
+> TypeScript server, Node tooling, and tests are gone, and the native C++ plugin in
+> [`plugins/McpAutomationBridge/`](plugins/McpAutomationBridge/) — largely rewritten since — is the
+> whole product.
 
 ## How it works
 
@@ -29,10 +46,9 @@ A `tools/call` passes through three native layers (see [docs/extending-the-bridg
 
 ## Install
 
-It's a normal UE plugin. For this project it already lives at
-`Plugins/Unreal_mcp/plugins/McpAutomationBridge`, and UE discovers the nested `.uplugin` automatically.
-For another project, clone this repo into the project's `Plugins/` directory (or copy just
-`plugins/McpAutomationBridge` into it), then rebuild the editor.
+It's a normal UE plugin. Clone this repo into your project's `Plugins/` directory (or copy just
+`plugins/McpAutomationBridge` into it — UE discovers the nested `.uplugin` automatically), then
+rebuild the editor. Developed and tested on **UE 5.7**; other 5.x versions are untried.
 
 ## Enable & connect
 

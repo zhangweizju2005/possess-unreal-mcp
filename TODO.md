@@ -1,9 +1,11 @@
 # Bridge TODO
 
-A working list of concrete bridge improvements found while *using* the MCP bridge on
-this project. Unlike `docs/Roadmap.md` (the large aspirational feature-phase plan),
-this is a short, actionable backlog of real gaps/bugs hit in practice. Check items off
-as they land.
+A raw dogfooding journal: concrete bridge improvements found while *using* the MCP bridge
+daily on a real game project. Unlike `docs/Roadmap.md` (the large aspirational feature-phase
+plan), this is a dated backlog of real gaps/bugs hit in practice, kept verbose on purpose —
+each entry carries its repro. Most listed bugs are long since fixed (see `CHANGELOG.md`);
+open items sit at the top. Asset names like `BP_MiliBot` refer to the game project the
+bridge is dogfooded against.
 
 > Origin: surfaced during the 2026-06 audio/options-menu work (verifying the asset
 > read/write actions on `manage_asset`).
@@ -1260,15 +1262,15 @@ Flakiness in shipped surface erodes trust during real authoring.
   — deliberately not built (🟢 low value): it's PIE test-tooling only (CommonUI pushes/pops natively via
   button clicks at runtime, so the menus don't need a bridge action for it), and it can't be meaningfully
   verified without a `UCommonActivatableWidgetStack` live in PIE. Promote only if a future test workflow
-  needs to script stack transitions. See `COMMONUI_INTEGRATION_PLAN.md`.
-  - 📝 **Gamepad focus/nav (authoring)** — design stub parked in `COMMONUI_FOCUS_NAV.md`. Key
+  needs to script stack transitions. See `docs/COMMONUI_INTEGRATION_PLAN.md`.
+  - 📝 **Gamepad focus/nav (authoring)** — design stub parked in `docs/COMMONUI_FOCUS_NAV.md`. Key
     finding: activation flags (`bAutoActivate`/`bIsModal`/`bSupportsActivationFocus`/
     `bAutoRestoreFocus`) are plain UPROPERTYs settable via `inspect set_property`, and the
     desired-focus *target* is the **engine-native `DesiredFocusWidget`** UPROPERTY (settable via
     `manage_blueprint set_default {propertyName:"DesiredFocusWidget.WidgetName"}`) — no BP override or
     C++ base class needed. Applied to the Pause/Options menus (Aaron's uncommitted asset changes).
   - ✅ **Focus/input introspection + drive (runtime)** BUILT 2026-06-07 — the observe/verify loop
-    CommonUI was missing over MCP (design + as-built + corrections in `COMMONUI_FOCUS_INPUT.md`):
+    CommonUI was missing over MCP (design + as-built + corrections in `docs/COMMONUI_FOCUS_INPUT.md`):
     `inspect ui_focus` (focused widget + path, active activatable + its desired-focus target, active
     activatable stack, current input type/gamepad, active-root bound actions) and
     `control_editor simulate_nav` (faithful gamepad/keyboard nav via `ProcessKeyDownEvent` + post-nav
@@ -1291,7 +1293,7 @@ Flakiness in shipped surface erodes trust during real authoring.
     reports `slateAppActive`. Repro pre-fix: same spec flipped `Gamepad` ↔ `MouseAndKeyboard`
     depending on window foreground state. Post-fix: 3 byte-identical runs, `inputType=Gamepad`
     every time. Full RCA (adversarially verified against engine source):
-    `COMMONUI_FOCUS_INPUT.md` 2026-06-09 section. The earlier `FInputDeviceId` suspicion was a red
+    `docs/COMMONUI_FOCUS_INPUT.md` 2026-06-09 section. The earlier `FInputDeviceId` suspicion was a red
     herring (`IsRelevantInput` reads only `GetUserIndex()`; the uint32 ctor already sets device 0).
   - ✅ **(FIXED 2026-06-09, Aaron-authorized)** — asset-only: `WBP_VolumeSlider` got
     `bIsFocusable=true` + its own `DesiredFocusWidget="VolumeSlider"`, so the engine's

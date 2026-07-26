@@ -3,7 +3,7 @@
 // =============================================================================
 // CommonUI runtime focus / input introspection + drive — the observe/verify
 // loop that CommonUI is missing over MCP. Pairs with the authoring-side
-// DesiredFocusWidget work (COMMONUI_FOCUS_NAV.md) and the design in
+// DesiredFocusWidget work (docs/COMMONUI_FOCUS_NAV.md) and the design in
 // COMMONUI_FOCUS_INPUT.md.
 //
 // Two handlers, both PIE-runtime state:
