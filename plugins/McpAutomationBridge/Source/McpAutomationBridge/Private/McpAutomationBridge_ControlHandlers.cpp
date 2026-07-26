@@ -2845,13 +2845,29 @@ bool McpHandlers::ControlEditor::HandleControlEditorPlay(
     return true;
   }
 
+  bool bVRPreview = false;
+  Payload->TryGetBoolField(TEXT("vr"), bVRPreview);
+
   FRequestPlaySessionParams PlayParams;
   PlayParams.WorldType = EPlaySessionWorldType::PlayInEditor;
 #if MCP_HAS_LEVEL_EDITOR_PLAY_SETTINGS
   PlayParams.EditorPlaySettings = GetMutableDefault<ULevelEditorPlaySettings>();
 #endif
+  if (bVRPreview) {
+    if (!GEngine->XRSystem.IsValid()) {
+      S.SendAutomationError(Socket, RequestId,
+                            TEXT("vr=true but no XR system is initialized "
+                                 "(no VR runtime/HMD available)"),
+                            TEXT("INVALID_STATE"));
+      return true;
+    }
+    // VR Preview must be requested at session start: PlayLevel.cpp decides
+    // stereo from SessionPreviewTypeOverride when the PIE world is created,
+    // and a viewport PIE session cannot be switched to stereo afterwards.
+    PlayParams.SessionPreviewTypeOverride = EPlaySessionPreviewType::VRPreview;
+  }
 #if MCP_HAS_LEVEL_EDITOR_MODULE
-  if (FLevelEditorModule *LevelEditorModule =
+  else if (FLevelEditorModule *LevelEditorModule =
           FModuleManager::GetModulePtr<FLevelEditorModule>(
               TEXT("LevelEditor"))) {
     TSharedPtr<IAssetViewport> DestinationViewport =
@@ -2864,8 +2880,10 @@ bool McpHandlers::ControlEditor::HandleControlEditorPlay(
   GEditor->RequestPlaySession(PlayParams);
   TSharedPtr<FJsonObject> Resp = McpHandlerUtils::CreateResultObject();
   Resp->SetBoolField(TEXT("success"), true);
+  Resp->SetBoolField(TEXT("vrPreview"), bVRPreview);
   S.SendAutomationResponse(Socket, RequestId, true,
-                         TEXT("Play in Editor started"), Resp, FString());
+                         bVRPreview ? TEXT("Play in Editor started (VR Preview)")
+                                    : TEXT("Play in Editor started"), Resp, FString());
   return true;
 #else
   return false;

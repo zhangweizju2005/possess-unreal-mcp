@@ -30,7 +30,10 @@ namespace McpCalls::ControlEditor
 // preconditions (pause, possess, simulate_nav, ...) are handler-enforced too —
 // RequiresEditor only covers GEditor existing.
 
-static void S_Play(FMcpSchemaBuilder&) {}
+static void S_Play(FMcpSchemaBuilder& B)
+{
+	B.Bool(TEXT("vr"), TEXT("play: start as a VR Preview session rendering to the connected HMD (stereo cannot be enabled on a viewport PIE session after the fact). Default false = play in the active level viewport."));
+}
 static void S_Stop(FMcpSchemaBuilder&) {}
 static void S_Pause(FMcpSchemaBuilder&) {}
 static void S_Resume(FMcpSchemaBuilder&) {}
