@@ -300,7 +300,9 @@ bool McpHandlers::SystemControl::HandleSysBatch(UMcpAutomationBridgeSubsystem& S
         const bool bResponded = S.TakeBatchCapture(SubId, Sub);
         McpAppendRequestTiming(ItemTool, ItemAction,
             FString::Printf(TEXT("batch:%s.%s"), *ItemTool, *ItemAction),
-            ItemMs, bResponded && bConsumed, false);
+            ItemMs, bResponded && bConsumed, false,
+            (bResponded && !Sub.bSuccess) ? Sub.ErrorCode : FString(),
+            (bResponded && !Sub.bSuccess) ? Sub.Message : FString());
 
         bool bItemOk = false;
         if (bResponded)

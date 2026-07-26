@@ -2086,9 +2086,14 @@ static inline bool DoesParentDirectoryExist(const FString& AssetPath) {
  * (Saved/McpAutomationBridge/timing.jsonl). Defined in
  * McpAutomationBridge_ProcessRequest.cpp; the batch handler also calls it so
  * every sub-call gets its own row (handler label "batch:<tool>.<action>").
+ * Non-empty ErrorCode adds "code" + "err" fields (message truncated,
+ * newline-flattened) so failures — python tracebacks included — are durable
+ * instead of living only in the HTTP response.
  */
 void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
                             const FString &Handler, double DurationMs,
-                            bool bHandled, bool bEngineErrors);
+                            bool bHandled, bool bEngineErrors,
+                            const FString &ErrorCode = FString(),
+                            const FString &ErrorMessage = FString());
 
 #endif

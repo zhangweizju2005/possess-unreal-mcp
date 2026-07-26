@@ -323,6 +323,14 @@ public:
   // Set at the start of ProcessAutomationRequest, cleared on exit.
   ERequestOrigin CurrentRequestOrigin = ERequestOrigin::Unspecified;
 
+  // Last failed-response details for the current request, captured by
+  // SendAutomationResponse so the timing-ledger row can carry code + message
+  // (PYTHON_ERROR tracebacks etc. otherwise exist only in the HTTP response
+  // and are unrecoverable after the fact). Cleared at request start; a
+  // deferred handler that fails after dispatch is not captured.
+  FString LastResponseErrorCode;
+  FString LastResponseErrorMessage;
+
   // A handler that intentionally completes a request after returning true
   // (e.g. import's next-tick deferral) must call MarkRequestDeferred first;
   // otherwise the dispatcher treats a still-parked request as a bug and fails

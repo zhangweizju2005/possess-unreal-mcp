@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Timing ledger carries failure details (2026-07-26)
+
+- **Failed requests now write `code` + `err` into their timing.jsonl row**
+  (message truncated to 600 chars, newline-flattened so tracebacks stay
+  greppable in JSONL). Before this, a PYTHON_ERROR traceback existed only in
+  the HTTP response — zero server-side trace, unrecoverable after the fact.
+  Wired for standalone rows (`SendAutomationResponse` stashes the effective
+  code/message; the dispatch scope-exit writes them) and for batch item rows
+  (from the per-item stash). A deferred handler that fails after dispatch is
+  not captured (its row is already written).
+
 ### system_control batch — N typed sub-calls in one request (2026-07-26)
 
 - **New `system_control.batch`**: `calls: [{tool, action, params}...]` (≤64,

@@ -22,7 +22,9 @@
 // McpAutomationBridgeHelpers.h; the batch handler writes per-item rows too.
 void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
                             const FString &Handler, double DurationMs,
-                            bool bHandled, bool bEngineErrors) {
+                            bool bHandled, bool bEngineErrors,
+                            const FString &ErrorCode,
+                            const FString &ErrorMessage) {
   static const FString TimingPath =
       FPaths::ProjectSavedDir() / TEXT("McpAutomationBridge/timing.jsonl");
   // Rotate once per session so the ledger never grows unbounded.
@@ -34,15 +36,30 @@ void McpAppendRequestTiming(const FString &Tool, const FString &PayloadAction,
                                /*Replace=*/true);
     }
   }
+  FString ErrorFields;
+  if (!ErrorCode.IsEmpty()) {
+    // Single line, quotes escaped, newlines flattened — tracebacks stay
+    // greppable without breaking the JSONL framing.
+    FString Msg = ErrorMessage.Left(600)
+                      .Replace(TEXT("\r"), TEXT(" "))
+                      .Replace(TEXT("\n"), TEXT(" "))
+                      .Replace(TEXT("\t"), TEXT(" "))
+                      .Replace(TEXT("\\"), TEXT("/"));
+    ErrorFields = FString::Printf(
+        TEXT(",\"code\":\"%s\",\"err\":\"%s\""),
+        *ErrorCode.ReplaceQuotesWithEscapedQuotes(),
+        *Msg.ReplaceQuotesWithEscapedQuotes());
+  }
   const FString Line = FString::Printf(
       TEXT("{\"ts\":\"%s\",\"tool\":\"%s\",\"action\":\"%s\",\"handler\":\"%s\","
-           "\"ms\":%.1f,\"ok\":%s,\"engineErrors\":%s}\n"),
+           "\"ms\":%.1f,\"ok\":%s,\"engineErrors\":%s%s}\n"),
       *FDateTime::UtcNow().ToIso8601(),
       *Tool.ReplaceQuotesWithEscapedQuotes(),
       *PayloadAction.ReplaceQuotesWithEscapedQuotes(),
       *Handler.ReplaceQuotesWithEscapedQuotes(), DurationMs,
       bHandled ? TEXT("true") : TEXT("false"),
-      bEngineErrors ? TEXT("true") : TEXT("false"));
+      bEngineErrors ? TEXT("true") : TEXT("false"),
+      *ErrorFields);
   FFileHelper::SaveStringToFile(Line, *TimingPath,
                                 FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
                                 &IFileManager::Get(), FILEWRITE_Append);
@@ -111,6 +128,8 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
 
   bProcessingAutomationRequest = true;
   CurrentRequestOrigin = Origin;
+  LastResponseErrorCode.Reset();
+  LastResponseErrorMessage.Reset();
   bool bDispatchHandled = false;
   bool bErrorCaptureStarted = false;
   FString ConsumedHandlerLabel = TEXT("unknown-handler");
@@ -183,7 +202,8 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
                *RequestId, *Action, DurationMs);
       }
       McpAppendRequestTiming(Action, PayloadAction, ConsumedHandlerLabel,
-                             DurationMs, bDispatchHandled, bHadEngineErrors);
+                             DurationMs, bDispatchHandled, bHadEngineErrors,
+                             LastResponseErrorCode, LastResponseErrorMessage);
     };
 
     try {

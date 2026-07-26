@@ -906,6 +906,16 @@ void UMcpAutomationBridgeSubsystem::SendAutomationResponse(
     EffectiveMessage = SanitizeHandlerMessageForResponse(EffectiveMessage);
   }
 
+  // Failure details for the timing ledger (set before the batch intercept so
+  // the outer request's row reflects the last failure it saw; batch items
+  // carry their own codes via the stash).
+  if (!bEffectiveSuccess && IsInGameThread())
+  {
+    LastResponseErrorCode = EffectiveErrorCode.IsEmpty() ? TEXT("AUTOMATION_ERROR")
+                                                         : EffectiveErrorCode;
+    LastResponseErrorMessage = EffectiveMessage;
+  }
+
   // Batch sub-call interception: the batch handler registered this synthetic
   // RequestId, so stash the effective (post-fold, post-sanitize) response for
   // per-item assembly instead of routing it to the transport.
