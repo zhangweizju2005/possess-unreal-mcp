@@ -279,6 +279,7 @@ static void S_Batch(FMcpSchemaBuilder& B)
 			    .Required({TEXT("tool"), TEXT("action")});
 		})
 	 .Bool(TEXT("stopOnError"), TEXT("batch: stop at the first failed item and mark the rest skipped (default true)."))
+	 .Bool(TEXT("atomic"), TEXT("batch: run all items inside one undo transaction; on any failure every mutation rolls back (default false)."))
 	 .Required({TEXT("calls")});
 }
 
