@@ -137,16 +137,16 @@
           "description": "Existing asset to modify (e.g. the montage for add_montage_section).",
           "type": "string"
         },
+        "assetType": {
+          "description": "create_animation_asset: 'sequence' (default) or 'montage'.",
+          "type": "string"
+        },
         "assets": {
           "description": "setup_retargeting: source animation sequence paths to duplicate onto targetSkeleton ('retargetAssets' accepted as fallback).",
           "items": {
             "type": "string"
           },
           "type": "array"
-        },
-        "assetType": {
-          "description": "create_animation_asset: 'sequence' (default) or 'montage'.",
-          "type": "string"
         },
         "assignToMesh": {
           "description": "Assign the created physics asset to the skeletal mesh.",
@@ -1364,13 +1364,6 @@
           },
           "type": "object"
         },
-        "points": {
-          "description": "create_spline_actor: initial points, each with a 'location' (x, y, z).",
-          "items": {
-            "type": "object"
-          },
-          "type": "array"
-        },
         "pointScale": {
           "description": "set_spline_point_scale: point scale (x, y, z).",
           "properties": {
@@ -1396,6 +1389,13 @@
             "CurveCustomTangent"
           ],
           "type": "string"
+        },
+        "points": {
+          "description": "create_spline_actor: initial points, each with a 'location' (x, y, z).",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
         },
         "position": {
           "description": "3D location (x, y, z).",
@@ -1437,20 +1437,20 @@
           "description": "sculpt: alias of brushRadius (default 1000). set_ambient_occlusion: ambient occlusion radius on the global post-process volume.",
           "type": "number"
         },
-        "randomizeRotation": {
-          "description": "scatter_meshes_along_spline/configure_mesh_randomization: randomize instance yaw.",
-          "type": "boolean"
-        },
-        "randomizeScale": {
-          "description": "scatter_meshes_along_spline/configure_mesh_randomization: randomize instance scale between minScale/maxScale.",
-          "type": "boolean"
-        },
         "randomOffsetRange": {
           "description": "scatter_meshes_along_spline/configure_mesh_spacing: max random offset distance.",
           "type": "number"
         },
         "randomYaw": {
           "description": "add_foliage: apply random yaw to instances (default true).",
+          "type": "boolean"
+        },
+        "randomizeRotation": {
+          "description": "scatter_meshes_along_spline/configure_mesh_randomization: randomize instance yaw.",
+          "type": "boolean"
+        },
+        "randomizeScale": {
+          "description": "scatter_meshes_along_spline/configure_mesh_randomization: randomize instance scale between minScale/maxScale.",
           "type": "boolean"
         },
         "rayTracedShadows": {
@@ -2113,6 +2113,10 @@
           "description": "set_view_mode: Lit|Unlit|Wireframe|DetailLighting|LightingOnly|LightComplexity|ShaderComplexity|LightmapDensity|StationaryLightOverlap|ReflectionOverride, or any other single token passed to the 'viewmode' console command.",
           "type": "string"
         },
+        "vr": {
+          "description": "play: start as a VR Preview session rendering to the connected HMD (stereo cannot be enabled on a viewport PIE session after the fact). Default false = play in the active level viewport.",
+          "type": "boolean"
+        },
         "x": {
           "description": "Mouse X coordinate for simulate_input.",
           "type": "number"
@@ -2479,13 +2483,13 @@
           "description": "configure_sight_config: range within which the target is always seen (-1 disables); top-level alias of sightConfig.autoSuccessRange.",
           "type": "number"
         },
-        "baseObjectClass": {
-          "description": "add_blackboard_key: base class for Object/Class key types (default 'Actor').",
-          "type": "string"
-        },
         "bCreateBoxObstacle": {
           "description": "Add box obstacle during nav generation.",
           "type": "boolean"
+        },
+        "baseObjectClass": {
+          "description": "add_blackboard_key: base class for Object/Class key types (default 'Actor').",
+          "type": "string"
         },
         "behaviorTreePath": {
           "description": "Path to behavior tree asset.",
@@ -2643,17 +2647,9 @@
           ],
           "type": "string"
         },
-        "enabled": {
-          "description": "Generic enabled flag.",
-          "type": "boolean"
-        },
         "enableDamage": {
           "description": "Enable damage sense.",
           "type": "boolean"
-        },
-        "enabledAreaClass": {
-          "description": "Area class when smart link is enabled.",
-          "type": "string"
         },
         "enableHearing": {
           "description": "Enable hearing sense.",
@@ -2662,6 +2658,14 @@
         "enableSight": {
           "description": "Enable sight sense.",
           "type": "boolean"
+        },
+        "enabled": {
+          "description": "Generic enabled flag.",
+          "type": "boolean"
+        },
+        "enabledAreaClass": {
+          "description": "Area class when smart link is enabled.",
+          "type": "string"
         },
         "endPoint": {
           "description": "End point of navigation link (relative to actor).",
@@ -3649,12 +3653,16 @@
           "description": "adjust_levels: input black point 0-1 (default 0).",
           "type": "number"
         },
-        "includeTransient": {
-          "description": "get_asset_properties: also dump transient (non-serialized) properties (default false).",
-          "type": "boolean"
-        },
         "inPlace": {
           "description": "invert/desaturate/adjust_curves: modify the source texture instead of writing a new one (default true).",
+          "type": "boolean"
+        },
+        "inWhite": {
+          "description": "adjust_levels: input white point 0-1 (default 1).",
+          "type": "number"
+        },
+        "includeTransient": {
+          "description": "get_asset_properties: also dump transient (non-serialized) properties (default false).",
           "type": "boolean"
         },
         "input": {
@@ -3689,16 +3697,16 @@
           },
           "type": "array"
         },
+        "inputType": {
+          "description": "add_function_input/add_function_output: Float1|Float2|Float3|Float4|Texture2D|TextureCube|Bool|MaterialAttributes.",
+          "type": "string"
+        },
         "inputs": {
           "description": "add_custom_expression/update_custom_expression: named HLSL input pins, e.g. [{\"name\":\"UV\"}]. Each name becomes a connect_nodes inputName.",
           "items": {
             "type": "object"
           },
           "type": "array"
-        },
-        "inputType": {
-          "description": "add_function_input/add_function_output: Float1|Float2|Float3|Float4|Texture2D|TextureCube|Bool|MaterialAttributes.",
-          "type": "string"
         },
         "intValue": {
           "description": "Set an integer property.",
@@ -3707,10 +3715,6 @@
         "invertAlpha": {
           "description": "invert: also invert the alpha channel (default false).",
           "type": "boolean"
-        },
-        "inWhite": {
-          "description": "adjust_levels: input white point 0-1 (default 1).",
-          "type": "number"
         },
         "lacunarity": {
           "description": "create_noise_texture: FBM frequency growth per octave (default 2).",
@@ -3806,6 +3810,10 @@
           "description": "resize_texture: output width in pixels (default 512).",
           "type": "integer"
         },
+        "noWeightBlend": {
+          "description": "add_landscape_layer: disable weight-blending for this layer (default false).",
+          "type": "boolean"
+        },
         "nodeId": {
           "description": "ID of the node.",
           "type": "string"
@@ -3824,10 +3832,6 @@
         "noiseType": {
           "description": "create_noise_texture: Perlin (default) — FBM noise type.",
           "type": "string"
-        },
-        "noWeightBlend": {
-          "description": "add_landscape_layer: disable weight-blending for this layer (default false).",
-          "type": "boolean"
         },
         "octaves": {
           "description": "create_noise_texture: FBM octave count (default 4).",
@@ -3851,6 +3855,10 @@
         },
         "outBlack": {
           "description": "adjust_levels: output black point 0-1 (default 0).",
+          "type": "number"
+        },
+        "outWhite": {
+          "description": "adjust_levels: output white point 0-1 (default 1).",
           "type": "number"
         },
         "output": {
@@ -3888,10 +3896,6 @@
         "outputType": {
           "description": "add_custom_expression/update_custom_expression: Float1|Float2|Float3|Float4|MaterialAttributes (default Float1).",
           "type": "string"
-        },
-        "outWhite": {
-          "description": "adjust_levels: output white point 0-1 (default 1).",
-          "type": "number"
         },
         "overlayTexture": {
           "description": "combine_textures: overlay texture path .",
@@ -4242,17 +4246,21 @@
           "description": "scalar | vector | texture | staticswitch.",
           "type": "string"
         },
-        "upstream": {
-          "description": "get_node_connections: walk backward to all sources (overrides direction/depth).",
-          "type": "boolean"
-        },
         "uTiling": {
           "description": "add_texture_coordinate: horizontal tiling (default 1).",
           "type": "number"
         },
+        "upstream": {
+          "description": "get_node_connections: walk backward to all sources (overrides direction/depth).",
+          "type": "boolean"
+        },
         "uvChannel": {
           "description": "create_ao_from_mesh: source UV channel index (default 0).",
           "type": "integer"
+        },
+        "vTiling": {
+          "description": "add_texture_coordinate: vertical tiling (default 1).",
+          "type": "number"
         },
         "vectorValue": {
           "description": "Set an FVector property (x, y, z).",
@@ -4272,10 +4280,6 @@
         "virtualTextureStreaming": {
           "description": "configure_virtual_texture: enable VT streaming (default false).",
           "type": "boolean"
-        },
-        "vTiling": {
-          "description": "add_texture_coordinate: vertical tiling (default 1).",
-          "type": "number"
         },
         "waitForShaders": {
           "description": "compile_material: block on the async shader workers so backend (not just translation) errors are reported. Slower; off by default.",
@@ -4479,16 +4483,16 @@
           "description": "Whether the item/feature is enabled.",
           "type": "boolean"
         },
-        "enabled": {
-          "description": "Whether the item/feature is enabled.",
-          "type": "boolean"
-        },
         "enableOcclusion": {
           "description": "configure_occlusion: enable occlusion.",
           "type": "boolean"
         },
         "enableReverbSend": {
           "description": "Whether reverb send is enabled.",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "Whether the item/feature is enabled.",
           "type": "boolean"
         },
         "eqPriority": {
@@ -5578,16 +5582,16 @@
           "description": "add_node: name for a CustomEvent node (nodeType=CustomEvent).",
           "type": "string"
         },
+        "nodeType": {
+          "description": "create_node: node type — CallFunction, VariableGet/VariableSet, Event, CustomEvent, Cast/CastTo<Class>, InputAxisEvent, a shorthand function (PrintString, Delay, ...), a flow alias (Branch, Sequence, ForLoop, ...), or any K2Node class name.",
+          "type": "string"
+        },
         "nodes": {
           "description": "arrange_graph: node GUIDs to lay out as one rigid block — anchored at the scope's current top-left, slid down until it clears unmoved nodes; every node outside the list stays put. Omit to arrange the whole graph. Graphs containing comment boxes refuse full arrange (COMMENT_BOXES_PRESENT — layout would scatter the comments); scope around them with nodes:[...].",
           "items": {
             "type": "string"
           },
           "type": "array"
-        },
-        "nodeType": {
-          "description": "create_node: node type — CallFunction, VariableGet/VariableSet, Event, CustomEvent, Cast/CastTo<Class>, InputAxisEvent, a shorthand function (PrintString, Delay, ...), a flow alias (Branch, Sequence, ForLoop, ...), or any K2Node class name.",
-          "type": "string"
         },
         "oldName": {
           "description": "rename_widget: current name of the widget to rename (slotName/name accepted as aliases).",
@@ -5634,6 +5638,18 @@
           "description": "set_padding: bottom padding.",
           "type": "number"
         },
+        "padLeft": {
+          "description": "set_padding: left padding.",
+          "type": "number"
+        },
+        "padRight": {
+          "description": "set_padding: right padding.",
+          "type": "number"
+        },
+        "padTop": {
+          "description": "set_padding: top padding.",
+          "type": "number"
+        },
         "padding": {
           "description": "set_padding: padding (alternative to pad/padLeft/padTop/padRight/padBottom).",
           "properties": {
@@ -5651,18 +5667,6 @@
             }
           },
           "type": "object"
-        },
-        "padLeft": {
-          "description": "set_padding: left padding.",
-          "type": "number"
-        },
-        "padRight": {
-          "description": "set_padding: right padding.",
-          "type": "number"
-        },
-        "padTop": {
-          "description": "set_padding: top padding.",
-          "type": "number"
         },
         "panelType": {
           "description": "wrap_root: new root panel class (Overlay, VerticalBox, HorizontalBox, CanvasPanel).",
@@ -5703,6 +5707,14 @@
           "description": "Name of the pin.",
           "type": "string"
         },
+        "posX": {
+          "description": "Node X position (graph units).",
+          "type": "number"
+        },
+        "posY": {
+          "description": "Node Y position (graph units).",
+          "type": "number"
+        },
         "position": {
           "description": "set_position: Canvas slot position (alternative to posX/posY).",
           "properties": {
@@ -5721,14 +5733,6 @@
         },
         "positionY": {
           "description": "add_widget_component: Y position in pixels.",
-          "type": "number"
-        },
-        "posX": {
-          "description": "Node X position (graph units).",
-          "type": "number"
-        },
-        "posY": {
-          "description": "Node Y position (graph units).",
           "type": "number"
         },
         "preset": {
@@ -5985,13 +5989,13 @@
           "description": "create_main_menu: title text (default \"Main Menu\").",
           "type": "string"
         },
-        "top": {
-          "description": "set_margin: top margin.",
-          "type": "number"
-        },
         "toState": {
           "description": "get_transition_rule_graph: target state name (paired with fromState).",
           "type": "string"
+        },
+        "top": {
+          "description": "set_margin: top margin.",
+          "type": "number"
         },
         "transitionIndex": {
           "description": "get_transition_rule_graph: 0-based pick when parallel transitions between the same states match (see matchCount in the response).",
@@ -6165,12 +6169,12 @@
           "description": "Capsule radius in cm; writes the CapsuleComponent unscaled radius (clamped against half-height).",
           "type": "number"
         },
-        "crouchedHalfHeight": {
-          "description": "configure_crouch: capsule half-height while crouched (default 44).",
-          "type": "number"
-        },
         "crouchSpeed": {
           "description": "Crouched walk speed; writes CharacterMovement MaxWalkSpeedCrouched.",
+          "type": "number"
+        },
+        "crouchedHalfHeight": {
+          "description": "configure_crouch: capsule half-height while crouched (default 44).",
           "type": "number"
         },
         "customSpeed": {
@@ -6450,6 +6454,14 @@
           "description": "Healing amount to apply.",
           "type": "number"
         },
+        "hitPauseDuration": {
+          "description": "Hitstop duration in seconds.",
+          "type": "number"
+        },
+        "hitPauseTimeDilation": {
+          "description": "Time dilation during hitstop.",
+          "type": "number"
+        },
         "hitboxBoneName": {
           "description": "Bone name for the hitbox; stored as the HitboxBoneName variable by setup_hitbox_component.",
           "type": "string"
@@ -6489,14 +6501,6 @@
             "Sphere"
           ],
           "type": "string"
-        },
-        "hitPauseDuration": {
-          "description": "Hitstop duration in seconds.",
-          "type": "number"
-        },
-        "hitPauseTimeDilation": {
-          "description": "Time dilation during hitstop.",
-          "type": "number"
         },
         "homingAcceleration": {
           "description": "Homing turn rate.",
@@ -6860,13 +6864,13 @@
           "description": "set_module_input: module input to set, e.g. 'Color' or 'Lifetime Min' — get_niagara_info's per-module 'inputs' lists the directly-set ones.",
           "type": "string"
         },
-        "intensity": {
-          "description": "create_dynamic_light: light intensity applied to the light component (default 0, so omitting it yields an invisible light).",
-          "type": "number"
-        },
         "intValue": {
           "description": "set_module_input: value for int/enum inputs.",
           "type": "integer"
+        },
+        "intensity": {
+          "description": "create_dynamic_light: light intensity applied to the light component (default 0, so omitting it yields an invisible light).",
+          "type": "number"
         },
         "killCondition": {
           "description": "add_kill_particles_module: kill condition (default Age; echoed only -- the module added is always KillParticles).",
@@ -7473,15 +7477,6 @@
           ],
           "type": "string"
         },
-        "stackingType": {
-          "description": "Stacking type for effect.",
-          "enum": [
-            "None",
-            "AggregateBySource",
-            "AggregateByTarget"
-          ],
-          "type": "string"
-        },
         "stackLimit": {
           "description": "set_effect_stacking: alias for stackLimitCount (checked first).",
           "type": "integer"
@@ -7498,6 +7493,15 @@
           ],
           "type": "string"
         },
+        "stackingType": {
+          "description": "Stacking type for effect.",
+          "enum": [
+            "None",
+            "AggregateBySource",
+            "AggregateByTarget"
+          ],
+          "type": "string"
+        },
         "tag": {
           "description": "add_tag_to_asset: gameplay tag to add (must be registered in the project's gameplay tag registry).",
           "type": "string"
@@ -7505,6 +7509,10 @@
         "tagName": {
           "description": "Alias for 'tag'.",
           "type": "string"
+        },
+        "targetRange": {
+          "description": "Maximum targeting range.",
+          "type": "number"
         },
         "targetingAngle": {
           "description": "set_ability_targeting: cone angle in degrees for cone-based targeting (default 360).",
@@ -7529,10 +7537,6 @@
         "targetingType": {
           "description": "set_ability_targeting: alias for targetingMode (checked first).",
           "type": "string"
-        },
-        "targetRange": {
-          "description": "Maximum targeting range.",
-          "type": "number"
         },
         "taskClassName": {
           "description": "add_ability_task: optional soft class name recorded for the task (informational).",
@@ -8143,13 +8147,13 @@
           "description": "Height of each stair step.",
           "type": "number"
         },
-        "steps": {
-          "description": "revolve/sweep/chamfer: step count (distinct from numSteps, which is stairs-specific).",
-          "type": "integer"
-        },
         "stepWidth": {
           "description": "Width of each stair step.",
           "type": "number"
+        },
+        "steps": {
+          "description": "revolve/sweep/chamfer: step count (distinct from numSteps, which is stairs-specific).",
+          "type": "integer"
         },
         "strength": {
           "description": "Strength or weight.",
@@ -8782,13 +8786,13 @@
           "description": "Required crafting station type.",
           "type": "string"
         },
-        "respawnable": {
-          "description": "configure_pickup_respawn: whether the pickup respawns after collection, written to the bRespawnable variable default (default false).",
-          "type": "boolean"
-        },
         "respawnTime": {
           "description": "Respawn time in seconds.",
           "type": "number"
+        },
+        "respawnable": {
+          "description": "configure_pickup_respawn: whether the pickup respawns after collection, written to the bRespawnable variable default (default false).",
+          "type": "boolean"
         },
         "rotationEffect": {
           "description": "Enable rotation animation.",
@@ -8806,13 +8810,13 @@
           "description": "Whether the item can stack.",
           "type": "boolean"
         },
-        "stationType": {
-          "description": "Type of crafting station.",
-          "type": "string"
-        },
         "statModifiers": {
           "description": "Enable stat modifier support when equipped.",
           "type": "boolean"
+        },
+        "stationType": {
+          "description": "Type of crafting station.",
+          "type": "string"
         },
         "tiers": {
           "description": "Quality tier definitions.",
@@ -8874,16 +8878,16 @@
           "description": "Export file path.",
           "type": "string"
         },
-        "level_path": {
-          "description": "get_summary: snake_case alias for levelPath.",
-          "type": "string"
-        },
         "levelName": {
           "description": "create_level: name for the new level (path separators are stripped; saved under levelPath, or /Game/Maps for a bare name). stream/unload: target streaming level name (levelPath used when omitted).",
           "type": "string"
         },
         "levelPath": {
           "description": "Level asset path.",
+          "type": "string"
+        },
+        "level_path": {
+          "description": "get_summary: snake_case alias for levelPath.",
           "type": "string"
         },
         "metadata": {
@@ -9025,12 +9029,12 @@
           "description": "Disable distance-based streaming.",
           "type": "boolean"
         },
-        "bEnabled": {
-          "description": "create_audio_volume/create_reverb_volume/set_volume_properties: enable the volume's effect.",
-          "type": "boolean"
-        },
         "bEnableWorldPartition": {
           "description": "Enable World Partition for level.",
+          "type": "boolean"
+        },
+        "bEnabled": {
+          "description": "create_audio_volume/create_reverb_volume/set_volume_properties: enable the volume's effect.",
           "type": "boolean"
         },
         "bIsInitiallyLoaded": {
@@ -9048,36 +9052,6 @@
         "bIsSpatiallyLoaded": {
           "description": "HLOD is spatially loaded.",
           "type": "boolean"
-        },
-        "blendRadius": {
-          "description": "create_post_process_volume/add_post_process_volume: blend radius.",
-          "type": "number"
-        },
-        "blendWeight": {
-          "description": "create_post_process_volume/add_post_process_volume: blend weight.",
-          "type": "number"
-        },
-        "bounds": {
-          "description": "Volume bounds as [minX, minY, minZ, maxX, maxY, maxZ]; set_volume_bounds alternative to volumeLocation + volumeExtent.",
-          "items": {
-            "type": "number"
-          },
-          "type": "array"
-        },
-        "boxExtent": {
-          "description": "create_trigger_box: box extent alias for volumeExtent.",
-          "properties": {
-            "x": {
-              "type": "number"
-            },
-            "y": {
-              "type": "number"
-            },
-            "z": {
-              "type": "number"
-            }
-          },
-          "type": "object"
         },
         "bPackBlueprints": {
           "description": "Include blueprints in packed level.",
@@ -9110,6 +9084,36 @@
         "bWaterVolume": {
           "description": "create_physics_volume/add_physics_volume/set_volume_properties: treat as water.",
           "type": "boolean"
+        },
+        "blendRadius": {
+          "description": "create_post_process_volume/add_post_process_volume: blend radius.",
+          "type": "number"
+        },
+        "blendWeight": {
+          "description": "create_post_process_volume/add_post_process_volume: blend weight.",
+          "type": "number"
+        },
+        "bounds": {
+          "description": "Volume bounds as [minX, minY, minZ, maxX, maxY, maxZ]; set_volume_bounds alternative to volumeLocation + volumeExtent.",
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "boxExtent": {
+          "description": "create_trigger_box: box extent alias for volumeExtent.",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            }
+          },
+          "type": "object"
         },
         "capsuleHalfHeight": {
           "description": "create_trigger_capsule: capsule half height.",
@@ -9561,13 +9565,13 @@
           "description": "configure_game_rules: sets AGameMode::bDelayedStart when the property exists on the class.",
           "type": "boolean"
         },
-        "blueprintPath": {
-          "description": "Blueprint asset path.",
-          "type": "string"
-        },
         "bPlayerOnly": {
           "description": "configure_player_start: restrict the PlayerStart to player pawns only.",
           "type": "boolean"
+        },
+        "blueprintPath": {
+          "description": "Blueprint asset path.",
+          "type": "string"
         },
         "condition": {
           "description": "Replication condition.",
@@ -9800,20 +9804,20 @@
           "description": "Whether the operation is reliable.",
           "type": "boolean"
         },
-        "replicated": {
-          "description": "Whether property should be replicated.",
-          "type": "boolean"
+        "repNotifyFunc": {
+          "description": "RepNotify function name.",
+          "type": "string"
         },
         "replicateMovement": {
           "description": "Replicate movement.",
           "type": "boolean"
         },
+        "replicated": {
+          "description": "Whether property should be replicated.",
+          "type": "boolean"
+        },
         "replicationPolicy": {
           "description": "Replication policy for replication graph.",
-          "type": "string"
-        },
-        "repNotifyFunc": {
-          "description": "RepNotify function name.",
           "type": "string"
         },
         "respawnDelay": {
@@ -10128,6 +10132,7 @@
             "set_project_setting",
             "execute_python",
             "live_coding_compile",
+            "batch",
             "start_profiling",
             "stop_profiling",
             "get_perf_stats",
@@ -10173,6 +10178,31 @@
         "buildId": {
           "description": "get_build_status: buildId from run_ubt (default: most recent build this session). Returns status running|succeeded|failed, [N/M] progress, parsed errors, warningCount, resultLine, logPath.",
           "type": "string"
+        },
+        "calls": {
+          "description": "batch: up to 64 sub-calls, each {tool, action, params}, executed in order on the game thread; per-item results (success/message/errorCode/data/ms) return in 'results'. For many SMALL calls — a batch holds the game thread for its whole duration, so don't stack heavy ops. Async actions and nested batch are rejected.",
+          "items": {
+            "properties": {
+              "action": {
+                "description": "Action within that tool",
+                "type": "string"
+              },
+              "params": {
+                "description": "The action's params, exactly as a standalone call's arguments (without 'action')",
+                "type": "object"
+              },
+              "tool": {
+                "description": "Tool name, e.g. control_actor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tool",
+              "action"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "category": {
           "description": "get_log/tail_log: case-insensitive substring filter on the log category name (e.g. 'LogTemp'); spawn_category: alias of categoryName, read when categoryName is absent; get_project_settings: accepted but ignored.",
@@ -10333,6 +10363,10 @@
         "spec": {
           "description": "run_tests suite:\"ui-nav\": single spec to run, by name or filename (e.g. \"pause_menu\"); omit to run every spec in tests/ui-nav.",
           "type": "string"
+        },
+        "stopOnError": {
+          "description": "batch: stop at the first failed item and mark the rest skipped (default true).",
+          "type": "boolean"
         },
         "suite": {
           "description": "run_tests: \"ui-nav\" runs the checked-in CommonUI focus/nav spec suite (tests/ui-nav) via the external pwsh runner, fire-and-poll like run_ubt; omit for engine automation tests. Needs pwsh on PATH and an idle editor.",
