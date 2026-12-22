@@ -2789,7 +2789,12 @@ void FMcpNativeTransport::HandleToolsCall(
 	ToolName = SavedToolName;
 	Arguments = SavedArguments;
 
-	if (!FMcpToolRegistry::Get().FindTool(ToolName))
+	// Registered action families without a facade tool (JsonFn extensions like
+	// manage_code / runtime) are callable as long as a decl exists for the pair.
+	const bool bHasFacadeTool = FMcpToolRegistry::Get().FindTool(ToolName) != nullptr;
+	const bool bHasRegisteredAction =
+		FMcpCallRegistry::Get().FindDecl(ToolName, CallAction) != nullptr;
+	if (!bHasFacadeTool && !bHasRegisteredAction)
 	{
 		JournalReject(CallAction, TEXT("UNKNOWN_TOOL"), TEXT("unknown_tool"), {});
 		TSharedPtr<FJsonObject> ToolResult = FMcpJsonRpc::BuildToolResult(
@@ -2906,6 +2911,34 @@ bool FMcpNativeTransport::CompletePendingRequest(
 	// is handed off at the SendAutomationResponse call — audited 2026-07-03:
 	// every send site passes a function-local it never touches again. That
 	// handoff is the documented ownership contract (see the declaration).
+	// Lift internal image blocks (if any) out of the handler data into MCP
+	// image content blocks; strip the internal key before serialization.
+	TArray<FMcpImageBlock> CapturedImages;
+	TSharedPtr<FJsonObject> CapturedResult = Result;
+	if (CapturedResult.IsValid() && CapturedResult->HasField(TEXT("_mcpImages")))
+	{
+		const TArray<TSharedPtr<FJsonValue>>* ImgArr = nullptr;
+		if (CapturedResult->TryGetArrayField(TEXT("_mcpImages"), ImgArr) && ImgArr)
+		{
+			for (const TSharedPtr<FJsonValue>& IV : *ImgArr)
+			{
+				const TSharedPtr<FJsonObject> IO = IV.IsValid() ? IV->AsObject() : nullptr;
+				if (!IO.IsValid()) continue;
+				FMcpImageBlock Block;
+				IO->TryGetStringField(TEXT("mimeType"), Block.MimeType);
+				IO->TryGetStringField(TEXT("data"), Block.DataBase64);
+				if (!Block.DataBase64.IsEmpty()) CapturedImages.Add(MoveTemp(Block));
+			}
+		}
+		TSharedPtr<FJsonObject> Copy = MakeShared<FJsonObject>();
+		for (const auto& KV : CapturedResult->Values)
+		{
+			const FString Key(*KV.Key);
+			if (Key != TEXT("_mcpImages")) Copy->SetField(KV.Key, KV.Value);
+		}
+		CapturedResult = Copy;
+	}
+
 	FString CapturedRequestId = RequestId;
 	FString CapturedToolName = Conn->ToolName;
 	FString CapturedSessionId = Conn->SessionId;
@@ -2914,11 +2947,11 @@ bool FMcpNativeTransport::CompletePendingRequest(
 	PendingAsyncWrites.fetch_add(1);
 
 	Async(EAsyncExecution::ThreadPool,
-		[this, Conn, Message, Result, ErrorCode, DurationMs,
+		[this, Conn, Message, CapturedResult, CapturedImages, ErrorCode, DurationMs,
 		 CapturedRequestId, CapturedToolName, CapturedSessionId, bCapturedSuccess]()
 	{
 		TSharedPtr<FJsonObject> ToolResult = FMcpJsonRpc::BuildToolResult(
-			bCapturedSuccess, Message, Result, ErrorCode);
+			bCapturedSuccess, Message, CapturedResult, ErrorCode, CapturedImages);
 		// Findings from a bypassed per-action param check ride the response so
 		// the caller sees exactly what was flagged (text + envelope).
 		if (Conn->ParamWarnings.Num() > 0)

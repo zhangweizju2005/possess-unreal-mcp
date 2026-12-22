@@ -3,6 +3,11 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "MCP/McpCallRegistry.h"
+#include "MCP/Middleware/McpDispatchPipeline.h"
+#include "MCP/Middleware/McpActivityLog.h"
+#if WITH_EDITOR
+#include "Editor.h"
+#endif
 #include "MCP/McpNativeTransport.h"
 #include "McpAutomationBridgeGlobals.h"
 #include "McpAutomationBridgeHelpers.h"
@@ -264,8 +269,23 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
       // ---------------------------------------------------------
       if (FMcpCall *Call = FMcpCallRegistry::Get().FindCall(Action, PayloadAction)) {
         const FString CallLabel = Action + TEXT(".") + PayloadAction;
+        FMcpCallContext Ctx;
+        Ctx.RequestId = RequestId;
+        Ctx.Tool = Action;
+        Ctx.Action = PayloadAction;
+        Ctx.Payload = Payload;
+        Ctx.ResponseHandle = RequestingSocket;
+        Ctx.Subsystem = this;
+        FMcpExecutorFn Executor = [&](FMcpCallContext &InCtx) -> bool {
+          const bool bExecuted =
+              Call->Execute(*this, RequestId, Payload, RequestingSocket);
+          InCtx.bSucceeded = LastResponseErrorCode.IsEmpty();
+          InCtx.ErrorCode = LastResponseErrorCode;
+          InCtx.Message = LastResponseErrorMessage;
+          return bExecuted && InCtx.bSucceeded;
+        };
         if (HandleAndLog(*CallLabel, [&]() {
-              return Call->Execute(*this, RequestId, Payload, RequestingSocket);
+              return FMcpDispatchPipeline::Get().Run(Ctx, Executor);
             })) {
           FailIfSilentlyConsumed();
           return;

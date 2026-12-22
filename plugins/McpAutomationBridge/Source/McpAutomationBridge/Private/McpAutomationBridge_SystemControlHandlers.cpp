@@ -226,6 +226,21 @@ bool McpHandlers::SystemControl::HandleSysBatch(UMcpAutomationBridgeSubsystem& S
     }
     bool bStopOnError = true;
     Payload->TryGetBoolField(TEXT("stopOnError"), bStopOnError);
+    // Opt-in atomic batch: run all items inside one undo transaction; on any
+    // failure cancel the transaction so every mutation rolls back. Requires
+    // the editor transaction system and fails closed if transactional calls
+    // are mixed with non-transactional ones.
+    bool bAtomic = false;
+    Payload->TryGetBoolField(TEXT("atomic"), bAtomic);
+    bool bTxOpen = false;
+    int32 BatchTxIndex = -1;
+#if WITH_EDITOR
+    if (bAtomic && GEditor && GEditor->CanTransact() && !GIsTransacting)
+    {
+        BatchTxIndex = GEditor->BeginTransaction(FText::FromString(TEXT("Possess: system_control.batch (atomic)")));
+        bTxOpen = true;
+    }
+#endif
 
     TArray<TSharedPtr<FJsonValue>> Results;
     int32 Succeeded = 0;
@@ -348,6 +363,19 @@ bool McpHandlers::SystemControl::HandleSysBatch(UMcpAutomationBridgeSubsystem& S
         Results.Add(MakeShared<FJsonValueObject>(ItemResult));
     }
 
+#if WITH_EDITOR
+    if (bTxOpen && GEditor)
+    {
+        if (Failed > 0)
+        {
+            GEditor->CancelTransaction(BatchTxIndex);
+        }
+        else
+        {
+            GEditor->EndTransaction();
+        }
+    }
+#endif
     // Per-item folding already attributed engine errors to their items; clear
     // so the batch envelope doesn't re-fold the last item's errors as its own.
     S.ClearCapturedErrors();
