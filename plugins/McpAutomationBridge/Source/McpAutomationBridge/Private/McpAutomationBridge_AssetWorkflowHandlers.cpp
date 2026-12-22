@@ -4118,51 +4118,51 @@ bool McpHandlers::Asset::HandleGenerateLODs(
                           TEXT("INVALID_ARGUMENT"));
       return true;
     }
-    for (const TPair<FString, TSharedPtr<FJsonValue>> &Field :
-         (*ReductionOverrides)->Values) {
+    for (const auto &Field : (*ReductionOverrides)->Values) {
+      const FString FieldKey(*Field.Key);
       double Number = 0.0;
       const bool bIsNumber =
           Field.Value.IsValid() && Field.Value->TryGetNumber(Number);
-      if (Field.Key == TEXT("percentTriangles") ||
-          Field.Key == TEXT("percentVertices")) {
+      if (FieldKey == TEXT("percentTriangles") ||
+          FieldKey == TEXT("percentVertices")) {
         if (!bIsNumber || Number < 0.0 || Number > 1.0) {
           S.SendAutomationError(
               RequestingSocket, RequestId,
               FString::Printf(
                   TEXT("reductionSettings.%s must be a number in [0, 1]"),
-                  *Field.Key),
+                  *FieldKey),
               TEXT("INVALID_ARGUMENT"));
           return true;
         }
-        if (Field.Key == TEXT("percentTriangles")) {
+        if (FieldKey == TEXT("percentTriangles")) {
           OverridePercentTriangles = static_cast<float>(Number);
         } else {
           OverridePercentVertices = static_cast<float>(Number);
         }
-      } else if (Field.Key == TEXT("maxDeviation") ||
-                 Field.Key == TEXT("pixelError") ||
-                 Field.Key == TEXT("weldingThreshold") ||
-                 Field.Key == TEXT("hardAngleThreshold")) {
+      } else if (FieldKey == TEXT("maxDeviation") ||
+                 FieldKey == TEXT("pixelError") ||
+                 FieldKey == TEXT("weldingThreshold") ||
+                 FieldKey == TEXT("hardAngleThreshold")) {
         if (!bIsNumber || Number < 0.0) {
           S.SendAutomationError(
               RequestingSocket, RequestId,
               FString::Printf(
                   TEXT("reductionSettings.%s must be a non-negative number"),
-                  *Field.Key),
+                  *FieldKey),
               TEXT("INVALID_ARGUMENT"));
           return true;
         }
         const float Value = static_cast<float>(Number);
-        if (Field.Key == TEXT("maxDeviation")) {
+        if (FieldKey == TEXT("maxDeviation")) {
           OverrideMaxDeviation = Value;
-        } else if (Field.Key == TEXT("pixelError")) {
+        } else if (FieldKey == TEXT("pixelError")) {
           OverridePixelError = Value;
-        } else if (Field.Key == TEXT("weldingThreshold")) {
+        } else if (FieldKey == TEXT("weldingThreshold")) {
           OverrideWeldingThreshold = Value;
         } else {
           OverrideHardAngleThreshold = Value;
         }
-      } else if (Field.Key == TEXT("baseLODModel")) {
+      } else if (FieldKey == TEXT("baseLODModel")) {
         if (!bIsNumber || Number < 0.0 ||
             Number != FMath::FloorToDouble(Number)) {
           S.SendAutomationError(RequestingSocket, RequestId,
@@ -4172,7 +4172,7 @@ bool McpHandlers::Asset::HandleGenerateLODs(
           return true;
         }
         OverrideBaseLODModel = static_cast<int32>(Number);
-      } else if (Field.Key == TEXT("recalculateNormals")) {
+      } else if (FieldKey == TEXT("recalculateNormals")) {
         bool bRecalculate = false;
         if (!Field.Value.IsValid() || !Field.Value->TryGetBool(bRecalculate)) {
           S.SendAutomationError(
@@ -4190,7 +4190,7 @@ bool McpHandlers::Asset::HandleGenerateLODs(
                      "percentTriangles, percentVertices, maxDeviation, "
                      "pixelError, weldingThreshold, hardAngleThreshold, "
                      "baseLODModel, recalculateNormals"),
-                *Field.Key),
+                *FieldKey),
             TEXT("INVALID_ARGUMENT"));
         return true;
       }

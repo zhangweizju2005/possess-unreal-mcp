@@ -57,8 +57,10 @@ static TConstArrayView<FMcpParamDecl> McpDeriveMembers(
     TArray<FString>&       Names  = *NamePools.Add_GetRef(MakeUnique<TArray<FString>>());
     TArray<FMcpParamDecl>& Params = *ParamPools.Add_GetRef(MakeUnique<TArray<FMcpParamDecl>>());
 
+    // UE 5.8: FJsonObject::Values keys are UE::FSharedString; convert for the
+    // pooled FString name storage and required-set lookups.
     Names.Reserve(Props->Values.Num());              // pass 1: stable name storage
-    for (const auto& KV : Props->Values) { Names.Add(KV.Key); }
+    for (const auto& KV : Props->Values) { Names.Add(FString(*KV.Key)); }
     Params.Reserve(Names.Num());                     // pass 2: same map order → aligned
     int32 Idx = 0;
     for (const auto& KV : Props->Values)
@@ -74,7 +76,7 @@ static TConstArrayView<FMcpParamDecl> McpDeriveMembers(
         FMcpParamDecl Decl;
         Decl.Name = *Names[Idx];
         Decl.Kind = Kind;
-        Decl.bRequired = RequiredSet.Contains(KV.Key);
+        Decl.bRequired = RequiredSet.Contains(FString(*KV.Key));
         // Recurse into structured members. Each recursion appends its own pooled
         // arrays; because Params is reserved to its final size it never reallocates,
         // and the child views point into separate stable pools.

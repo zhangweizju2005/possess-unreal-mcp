@@ -1037,20 +1037,21 @@ bool ApplyJsonValueToProperty(void* TargetContainer, FProperty* Property, const 
             TArray<FString> ChildFailures;
             for (const auto& Field : Obj->Values)
             {
-                if (Field.Key.Equals(TEXT("__class"), ESearchCase::IgnoreCase))
+                const FString FieldKey(*Field.Key);
+                if (FieldKey.Equals(TEXT("__class"), ESearchCase::IgnoreCase))
                 {
                     continue;
                 }
-                FProperty* ChildProp = SubClass->FindPropertyByName(FName(*Field.Key));
+                FProperty* ChildProp = SubClass->FindPropertyByName(FName(*FieldKey));
                 if (!ChildProp)
                 {
-                    ChildFailures.Add(FString::Printf(TEXT("%s: no such property on '%s'"), *Field.Key, *SubClass->GetName()));
+                    ChildFailures.Add(FString::Printf(TEXT("%s: no such property on '%s'"), *FieldKey, *SubClass->GetName()));
                     continue;
                 }
                 FString ChildErr;
                 if (!ApplyJsonValueToProperty(NewInst, ChildProp, Field.Value, ChildErr, Depth + 1, NewInst))
                 {
-                    ChildFailures.Add(FString::Printf(TEXT("%s: %s"), *Field.Key, *ChildErr));
+                    ChildFailures.Add(FString::Printf(TEXT("%s: %s"), *FieldKey, *ChildErr));
                 }
             }
             OP->SetObjectPropertyValue_InContainer(TargetContainer, NewInst);
@@ -1179,10 +1180,11 @@ bool ApplyJsonValueToProperty(void* TargetContainer, FProperty* Property, const 
                 {
                     continue;
                 }
-                FProperty* Child = FindStructChildProperty(SP->Struct, Field.Key);
+                const FString FieldKey(*Field.Key);
+                FProperty* Child = FindStructChildProperty(SP->Struct, FieldKey);
                 if (!Child)
                 {
-                    OutError = FString::Printf(TEXT("Struct '%s' has no field '%s'"), *TypeName, *Field.Key);
+                    OutError = FString::Printf(TEXT("Struct '%s' has no field '%s'"), *TypeName, *FieldKey);
                     return false;
                 }
                 FString ChildErr;
@@ -1278,11 +1280,12 @@ bool ApplyJsonValueToProperty(void* TargetContainer, FProperty* Property, const 
             // pair+valueOffset) would double-offset the value via the *_InContainer
             // accessors and silently drop it.
             uint8* PairPtr = Helper.GetPairPtr(Index);
-            const TSharedPtr<FJsonValue> KeyJson = MakeShared<FJsonValueString>(Pair.Key);
+            const FString PairKey(*Pair.Key);
+            const TSharedPtr<FJsonValue> KeyJson = MakeShared<FJsonValueString>(PairKey);
             FString KeyErr;
             if (!ApplyJsonValueToProperty(PairPtr, MP->KeyProp, KeyJson, KeyErr, Depth + 1, OwnerForInstancing))
             {
-                OutError = FString::Printf(TEXT("Map key '%s': %s"), *Pair.Key, *KeyErr);
+                OutError = FString::Printf(TEXT("Map key '%s': %s"), *PairKey, *KeyErr);
                 // The just-added index is unhashed; Rehash() (NOT RemoveAt on that
                 // index) restores the container to a valid state before bailing.
                 Helper.Rehash();

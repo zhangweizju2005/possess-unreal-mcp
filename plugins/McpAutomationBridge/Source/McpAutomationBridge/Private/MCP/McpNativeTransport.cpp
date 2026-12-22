@@ -219,7 +219,7 @@ static void McpCheckNestedNode(const FString& Path, const FMcpParamDecl& Node,
 				const FMcpParamDecl* Match = nullptr;
 				for (const FMcpParamDecl& Member : Node.Members)
 				{
-					if (Field.Key.Equals(Member.Name, ESearchCase::IgnoreCase))
+					if (Field.Key.ToView().Equals(Member.Name, ESearchCase::IgnoreCase))
 					{
 						Match = &Member;
 						break;
@@ -244,7 +244,7 @@ static void McpCheckNestedNode(const FString& Path, const FMcpParamDecl& Node,
 				bool bPresent = false;
 				for (const auto& Field : (*Sub)->Values)
 				{
-					if (Field.Key.Equals(Member.Name, ESearchCase::IgnoreCase)) { bPresent = true; break; }
+					if (Field.Key.ToView().Equals(Member.Name, ESearchCase::IgnoreCase)) { bPresent = true; break; }
 				}
 				if (!bPresent)
 				{
@@ -1474,7 +1474,7 @@ void FMcpNativeTransport::HandleToolsCall(
 	// Journal capture: raw client-sent key names, before the action/subAction
 	// mirror below injects a key the client never sent.
 	TArray<FString> ClientArgNames;
-	Arguments->Values.GetKeys(ClientArgNames);
+	for (const auto& ArgKV : Arguments->Values) { ClientArgNames.Add(FString(*ArgKV.Key)); }
 	auto JournalReject = [&ToolName, &ClientArgNames, &SessionId](
 		const FString& InAction, const TCHAR* Code, const TCHAR* Why,
 		const TArray<FString>& Offending)
@@ -1870,7 +1870,7 @@ void FMcpNativeTransport::HandleToolsCall(
 					}
 					if (!bDeclared)
 					{
-						ForeignParams.Add(Pair.Key);
+						ForeignParams.Add(FString(*Pair.Key));
 					}
 				}
 				if (ForeignParams.Num() > 0)

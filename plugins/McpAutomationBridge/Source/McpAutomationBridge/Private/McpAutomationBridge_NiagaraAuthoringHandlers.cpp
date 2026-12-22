@@ -3847,6 +3847,9 @@ bool McpHandlers::Effect::HandleNiagaraSetModuleInput(UMcpAutomationBridgeSubsys
 
     // The system scripts keep merged copies of emitter-scoped values; the
     // multi-store write covers same-named copies, this covers aliased ones.
+    // UE 5.8 removed UNiagaraSystem::RefreshSystemParametersFromEmitter; the
+    // replacement is the whole-system Rapid Iteration refresh, which preserves
+    // values already written into each script's store (copy-then-cleanup).
     const FString MatchedScope = Matches[0].EmitterScope;
     if (System && !MatchedScope.IsEmpty())
     {
@@ -3854,7 +3857,7 @@ bool McpHandlers::Effect::HandleNiagaraSetModuleInput(UMcpAutomationBridgeSubsys
         {
             if (Handle.GetName().ToString().Equals(MatchedScope, ESearchCase::IgnoreCase))
             {
-                System->RefreshSystemParametersFromEmitter(Handle);
+                System->PrepareRapidIterationParametersForCompilation();
                 break;
             }
         }

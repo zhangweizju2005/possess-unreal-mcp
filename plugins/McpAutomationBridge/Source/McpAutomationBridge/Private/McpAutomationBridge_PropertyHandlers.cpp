@@ -1201,13 +1201,13 @@ namespace McpDiffAssetDetail
             {
                 const TSharedPtr<FJsonObject>& Obj = Value->AsObject();
                 TArray<FString> Keys;
-                if (Obj.IsValid()) { Obj->Values.GetKeys(Keys); }
+                if (Obj.IsValid()) { for (const auto& KV : Obj->Values) { Keys.Add(FString(*KV.Key)); } }
                 Keys.Sort();
                 FString Out = TEXT("{");
                 for (int32 i = 0; i < Keys.Num(); ++i)
                 {
                     if (i) { Out += TEXT(","); }
-                    Out += Keys[i] + TEXT(":") + McpStableJsonValueString(Obj->Values[Keys[i]]);
+                    Out += Keys[i] + TEXT(":") + McpStableJsonValueString(Obj->Values.FindRef(*Keys[i]));
                 }
                 return Out + TEXT("}");
             }
@@ -1508,28 +1508,30 @@ bool McpHandlers::Inspect::HandleDiffAssetAction(
                     const int32 PropCap = 50;
                     if (OldProps.IsValid() && NewProps.IsValid())
                     {
-                        for (const TPair<FString, TSharedPtr<FJsonValue>>& PropKv : NewProps->Values)
+                        for (const auto& PropKv : NewProps->Values)
                         {
                             if (PropChanges.Num() >= PropCap) { break; }
+                            const FString PropKey(*PropKv.Key);
                             const TSharedPtr<FJsonValue>* OldV = OldProps->Values.Find(PropKv.Key);
                             const FString NewS = TemplateValueString(PropKv.Value, NewPkgName);
                             const FString OldS = OldV ? TemplateValueString(*OldV, OldPkgName) : FString(TEXT("<absent>"));
                             if (NewS != OldS)
                             {
                                 TSharedPtr<FJsonObject> PE = MakeShared<FJsonObject>();
-                                PE->SetStringField(TEXT("property"), PropKv.Key);
+                                PE->SetStringField(TEXT("property"), PropKey);
                                 PE->SetStringField(TEXT("old"), OldS.Left(400));
                                 PE->SetStringField(TEXT("new"), NewS.Left(400));
                                 PropChanges.Add(MakeShared<FJsonValueObject>(PE));
                             }
                         }
-                        for (const TPair<FString, TSharedPtr<FJsonValue>>& PropKv : OldProps->Values)
+                        for (const auto& PropKv : OldProps->Values)
                         {
                             if (PropChanges.Num() >= PropCap) { break; }
+                            const FString PropKey(*PropKv.Key);
                             if (!NewProps->Values.Contains(PropKv.Key))
                             {
                                 TSharedPtr<FJsonObject> PE = MakeShared<FJsonObject>();
-                                PE->SetStringField(TEXT("property"), PropKv.Key);
+                                PE->SetStringField(TEXT("property"), PropKey);
                                 PE->SetStringField(TEXT("old"), TemplateValueString(PropKv.Value, OldPkgName).Left(400));
                                 PE->SetStringField(TEXT("new"), TEXT("<absent>"));
                                 PropChanges.Add(MakeShared<FJsonValueObject>(PE));
@@ -1659,12 +1661,13 @@ bool McpHandlers::Inspect::HandleDiffAssetAction(
                 const int32 Cap = 200;
                 if (OldProps.IsValid() && NewProps.IsValid())
                 {
-                    for (const TPair<FString, TSharedPtr<FJsonValue>>& Kv : NewProps->Values)
+                    for (const auto& Kv : NewProps->Values)
                     {
+                        const FString KvKey(*Kv.Key);
                         const TSharedPtr<FJsonValue>* OldV = OldProps->Values.Find(Kv.Key);
                         if (!OldV)
                         {
-                            if (Added.Num() < Cap) { Added.Add(MakeShared<FJsonValueString>(Kv.Key)); }
+                            if (Added.Num() < Cap) { Added.Add(MakeShared<FJsonValueString>(KvKey)); }
                         }
                         else
                         {
@@ -1673,15 +1676,15 @@ bool McpHandlers::Inspect::HandleDiffAssetAction(
                             if (NewS != OldS && Changed.Num() < Cap)
                             {
                                 TSharedPtr<FJsonObject> E = MakeShared<FJsonObject>();
-                                E->SetStringField(TEXT("property"), Kv.Key);
+                                E->SetStringField(TEXT("property"), KvKey);
                                 E->SetStringField(TEXT("old"), OldS.Left(400));
                                 E->SetStringField(TEXT("new"), NewS.Left(400));
                                 Changed.Add(MakeShared<FJsonValueObject>(E));
-                                if (McpNameLooksGAS(Kv.Key)) { GasSignals.Add(MakeShared<FJsonValueString>(TEXT("default ~") + Kv.Key)); }
+                                if (McpNameLooksGAS(KvKey)) { GasSignals.Add(MakeShared<FJsonValueString>(TEXT("default ~") + KvKey)); }
                             }
                         }
                     }
-                    for (const TPair<FString, TSharedPtr<FJsonValue>>& Kv : OldProps->Values) { if (!NewProps->Values.Contains(Kv.Key) && Removed.Num() < Cap) { Removed.Add(MakeShared<FJsonValueString>(Kv.Key)); } }
+                    for (const auto& Kv : OldProps->Values) { const FString KvKey(*Kv.Key); if (!NewProps->Values.Contains(Kv.Key) && Removed.Num() < Cap) { Removed.Add(MakeShared<FJsonValueString>(KvKey)); } }
                 }
                 TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
                 O->SetArrayField(TEXT("changed"), Changed);
@@ -1703,10 +1706,11 @@ bool McpHandlers::Inspect::HandleDiffAssetAction(
         const int32 Cap = 300;
         if (OldProps.IsValid() && NewProps.IsValid())
         {
-            for (const TPair<FString, TSharedPtr<FJsonValue>>& Kv : NewProps->Values)
+            for (const auto& Kv : NewProps->Values)
             {
+                const FString KvKey(*Kv.Key);
                 const TSharedPtr<FJsonValue>* OldV = OldProps->Values.Find(Kv.Key);
-                if (!OldV) { if (Added.Num() < Cap) { Added.Add(MakeShared<FJsonValueString>(Kv.Key)); } }
+                if (!OldV) { if (Added.Num() < Cap) { Added.Add(MakeShared<FJsonValueString>(KvKey)); } }
                 else
                 {
                     const FString NewS = McpStableJsonValueString(Kv.Value);
@@ -1714,14 +1718,14 @@ bool McpHandlers::Inspect::HandleDiffAssetAction(
                     if (NewS != OldS && Changed.Num() < Cap)
                     {
                         TSharedPtr<FJsonObject> E = MakeShared<FJsonObject>();
-                        E->SetStringField(TEXT("property"), Kv.Key);
+                        E->SetStringField(TEXT("property"), KvKey);
                         E->SetStringField(TEXT("old"), OldS.Left(400));
                         E->SetStringField(TEXT("new"), NewS.Left(400));
                         Changed.Add(MakeShared<FJsonValueObject>(E));
                     }
                 }
             }
-            for (const TPair<FString, TSharedPtr<FJsonValue>>& Kv : OldProps->Values) { if (!NewProps->Values.Contains(Kv.Key) && Removed.Num() < Cap) { Removed.Add(MakeShared<FJsonValueString>(Kv.Key)); } }
+            for (const auto& Kv : OldProps->Values) { const FString KvKey(*Kv.Key); if (!NewProps->Values.Contains(Kv.Key) && Removed.Num() < Cap) { Removed.Add(MakeShared<FJsonValueString>(KvKey)); } }
         }
         TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
         O->SetArrayField(TEXT("changed"), Changed);

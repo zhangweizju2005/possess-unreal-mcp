@@ -1289,12 +1289,13 @@ bool McpHandlers::ControlActor::HandleControlActorSetComponentProperties(
   if (bMapMode) {
     // Fail-in-place: each entry lands or reports; no rollback.
     for (const auto &Pair : (*PropertiesMap)->Values) {
-      const FString EntryError = ApplyOne(Pair.Key, Pair.Value);
+      const FString EntryName(*Pair.Key);
+      const FString EntryError = ApplyOne(EntryName, Pair.Value);
       if (EntryError.IsEmpty()) {
-        AppliedArray.Add(MakeShared<FJsonValueString>(Pair.Key));
+        AppliedArray.Add(MakeShared<FJsonValueString>(EntryName));
       } else {
         TSharedPtr<FJsonObject> FailObj = MakeShared<FJsonObject>();
-        FailObj->SetStringField(TEXT("name"), Pair.Key);
+        FailObj->SetStringField(TEXT("name"), EntryName);
         FailObj->SetStringField(TEXT("error"), EntryError);
         FailedArray.Add(MakeShared<FJsonValueObject>(FailObj));
       }

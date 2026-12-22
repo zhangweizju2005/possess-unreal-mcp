@@ -279,7 +279,7 @@ bool McpHandlers::Inventory::HandleInventorySetItemProperties(
   McpHandlerUtils::FMcpWriteReport Report;
   if (bHasProperties) {
     for (const auto& Pair : (*PropertiesObj)->Values) {
-      const FString& Key = Pair.Key;
+      const FString Key(*Pair.Key);
       if (ModifiedProperties.Contains(Key) || StoredInPropertyBag.Contains(Key)) {
         Report.MarkApplied(Key);
       } else {
