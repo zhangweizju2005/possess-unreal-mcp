@@ -29,11 +29,15 @@ OFFLINE = [
     "tests/schema/action-decl-lint.py",
     "tests/schema/silent-success-lint.py",
     "tests/docs/docs-reference-test.py",
+    "tests/contracts/run_vectors.py",
+    "tests/code/test_git_revision.py",
 ]
 
 ONLINE = [
     "tests/schema/schema_snapshot_test.py",
     "tests/mcp/smoke_http.py",
+    "tests/mcp/test_protocol.py",
+    "tests/runtime/test_runtime_tools.py",
 ]
 
 

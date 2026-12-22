@@ -95,3 +95,31 @@ reaches the client only on a fresh MCP handshake — restart the client after a 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Epic parity integration (WS-0..WS-6)
+
+This branch adds the Epic-alignment capabilities on top of the Possess
+backbone. See [docs/epic-parity-architecture.md](docs/epic-parity-architecture.md)
+and [docs/epic-parity-integration-plan.md](docs/epic-parity-integration-plan.md).
+
+- Contract kernel: schema constraints (`Enum/Minimum/Maximum/Default/Items/
+  AdditionalProperties/NameLike/MaxLength/VectorShape/IntRange/AliasOf`),
+  derived decls, `McpToolCatalog`, `McpToolPolicy`, `FMcpResult` + image blocks.
+- Transport: protocol negotiation (`2025-03-26`/`2025-06-18`/`2025-11-25`),
+  `?tools=all|core|compact`, discovery meta tools (`find_tools`, `describe_tool`,
+  `call_tool`, `enable_toolset`), `prompts/*` + `resources/*`, policy gate
+  (`MCP_READONLY`, `MCP_DISABLE_DOMAINS`, `MCP_DISABLE_TOOLS`, `MCP_ALLOW_CODE_EXEC`).
+- Middleware: `McpDispatchPipeline` (Policy/PieSafety/Transaction + activity log),
+  `system_control.batch { atomic: true }` rollback, `RegisterJsonFnTool`.
+- Runtime verification (`runtime` tool family): `pie_state`, `pie_start`,
+  `pie_stop`, `world_audit`, `ui_state`, `screenshot` (MCP image block),
+  `image_stats`.
+- Skills: `Resources/Skills/*/SKILL.md` served as prompts/resources
+  ([docs/skills.md](docs/skills.md)).
+- Linux code-revision loop (`manage_code` tool family):
+  git status/diff/log/checkpoint/restore/export_patch/apply_patch/commit,
+  `run_ubt` with parsed diagnostics, `editor_restart`, `wait_editor_ready`
+  ([docs/code-revision-workflow.md](docs/code-revision-workflow.md)).
+
+Tests: `python3 tests/py/run_all.py` (offline) and
+`python3 tests/py/run_all.py --with-editor` (live editor on port 3123).
