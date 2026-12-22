@@ -1,4 +1,8 @@
 #include "MCP/McpNativeTransport.h"
+#include "MCP/McpToolCatalog.h"
+#include "MCP/McpToolPolicy.h"
+#include "MCP/McpResourceRegistry.h"
+#include "MCP/McpToolDefinition.h"
 #include "MCP/McpJsonRpc.h"
 #include "MCP/McpToolRegistry.h"
 #include "MCP/McpToolDefinition.h"
@@ -881,7 +885,124 @@ void FMcpNativeTransport::HandleConnection(FSocket* ClientSocket)
 
 	if (Rpc.Method == TEXT("tools/list"))
 	{
-		FString ResponseBody = HandleToolsList(Rpc.Id);
+		FString ResponseBody = HandleToolsList(Rpc.Id, HttpReq.Query, HttpReq.SessionId);
+		SendHttpResponse(ClientSocket, 200, TEXT("application/json"), ResponseBody, {}, HttpReq.Origin);
+		ClientSocket->Close();
+		SocketSub->DestroySocket(ClientSocket);
+		return;
+	}
+
+	// ── prompts/resources (read-only server content) ──
+	if (Rpc.Method == TEXT("prompts/list") || Rpc.Method == TEXT("resources/list") ||
+		Rpc.Method == TEXT("prompts/get") || Rpc.Method == TEXT("resources/read"))
+	{
+		FString ResponseBody;
+		if (Rpc.Method == TEXT("prompts/list"))
+		{
+			auto ResultObj = MakeShared<FJsonObject>();
+			TArray<TSharedPtr<FJsonValue>> PromptArr;
+			for (const FMcpPromptDesc& P : FMcpResourceRegistry::Get().ListPrompts())
+			{
+				auto PObj = MakeShared<FJsonObject>();
+				PObj->SetStringField(TEXT("name"), P.Name);
+				if (!P.Title.IsEmpty()) PObj->SetStringField(TEXT("title"), P.Title);
+				if (!P.Description.IsEmpty()) PObj->SetStringField(TEXT("description"), P.Description);
+				if (P.Arguments.Num() > 0)
+				{
+					TArray<TSharedPtr<FJsonValue>> ArgArr;
+					for (const FMcpPromptArgument& A : P.Arguments)
+					{
+						auto AObj = MakeShared<FJsonObject>();
+						AObj->SetStringField(TEXT("name"), A.Name);
+						if (!A.Description.IsEmpty()) AObj->SetStringField(TEXT("description"), A.Description);
+						AObj->SetBoolField(TEXT("required"), A.bRequired);
+						ArgArr.Add(MakeShared<FJsonValueObject>(AObj));
+					}
+					PObj->SetArrayField(TEXT("arguments"), ArgArr);
+				}
+				PromptArr.Add(MakeShared<FJsonValueObject>(PObj));
+			}
+			ResultObj->SetArrayField(TEXT("prompts"), PromptArr);
+			ResponseBody = FMcpJsonRpc::BuildResponse(Rpc.Id, ResultObj);
+		}
+		else if (Rpc.Method == TEXT("resources/list"))
+		{
+			auto ResultObj = MakeShared<FJsonObject>();
+			TArray<TSharedPtr<FJsonValue>> ResArr;
+			for (const FMcpResourceDesc& R : FMcpResourceRegistry::Get().ListResources())
+			{
+				auto RObj = MakeShared<FJsonObject>();
+				RObj->SetStringField(TEXT("uri"), R.Uri);
+				RObj->SetStringField(TEXT("name"), R.Name);
+				if (!R.Title.IsEmpty()) RObj->SetStringField(TEXT("title"), R.Title);
+				if (!R.Description.IsEmpty()) RObj->SetStringField(TEXT("description"), R.Description);
+				RObj->SetStringField(TEXT("mimeType"), R.MimeType);
+				ResArr.Add(MakeShared<FJsonValueObject>(RObj));
+			}
+			ResultObj->SetArrayField(TEXT("resources"), ResArr);
+			ResponseBody = FMcpJsonRpc::BuildResponse(Rpc.Id, ResultObj);
+		}
+		else if (Rpc.Method == TEXT("prompts/get"))
+		{
+			FString PromptName;
+			if (Rpc.Params.IsValid()) Rpc.Params->TryGetStringField(TEXT("name"), PromptName);
+			TMap<FString, FString> PromptArgs;
+			const TSharedPtr<FJsonObject>* ArgsObj = nullptr;
+			if (Rpc.Params.IsValid() && Rpc.Params->TryGetObjectField(TEXT("arguments"), ArgsObj) && ArgsObj)
+			{
+				for (const auto& Pair : (*ArgsObj)->Values)
+				{
+					FString V;
+					if (Pair.Value.IsValid() && Pair.Value->TryGetString(V)) PromptArgs.Add(FString(*Pair.Key), V);
+				}
+			}
+			FMcpPromptDesc Prompt;
+			if (!FMcpResourceRegistry::Get().GetPrompt(PromptName, PromptArgs, Prompt))
+			{
+				FString Err = FMcpJsonRpc::BuildError(Rpc.Id, FMcpJsonRpc::ErrorInvalidParams,
+					FString::Printf(TEXT("Unknown prompt '%s'"), *PromptName));
+				SendHttpResponse(ClientSocket, 200, TEXT("application/json"), Err, {}, HttpReq.Origin);
+				ClientSocket->Close();
+				SocketSub->DestroySocket(ClientSocket);
+				return;
+			}
+			auto ResultObj = MakeShared<FJsonObject>();
+			if (!Prompt.Description.IsEmpty()) ResultObj->SetStringField(TEXT("description"), Prompt.Description);
+			TArray<TSharedPtr<FJsonValue>> Messages;
+			auto Msg = MakeShared<FJsonObject>();
+			Msg->SetStringField(TEXT("role"), TEXT("user"));
+			auto Content = MakeShared<FJsonObject>();
+			Content->SetStringField(TEXT("type"), TEXT("text"));
+			Content->SetStringField(TEXT("text"), Prompt.Text);
+			Msg->SetObjectField(TEXT("content"), Content);
+			Messages.Add(MakeShared<FJsonValueObject>(Msg));
+			ResultObj->SetArrayField(TEXT("messages"), Messages);
+			ResponseBody = FMcpJsonRpc::BuildResponse(Rpc.Id, ResultObj);
+		}
+		else // resources/read
+		{
+			FString Uri;
+			if (Rpc.Params.IsValid()) Rpc.Params->TryGetStringField(TEXT("uri"), Uri);
+			FMcpResourceDesc Resource;
+			if (!FMcpResourceRegistry::Get().ReadResource(Uri, Resource))
+			{
+				FString Err = FMcpJsonRpc::BuildError(Rpc.Id, FMcpJsonRpc::ErrorInvalidParams,
+					FString::Printf(TEXT("Unknown resource '%s'"), *Uri));
+				SendHttpResponse(ClientSocket, 200, TEXT("application/json"), Err, {}, HttpReq.Origin);
+				ClientSocket->Close();
+				SocketSub->DestroySocket(ClientSocket);
+				return;
+			}
+			auto ResultObj = MakeShared<FJsonObject>();
+			TArray<TSharedPtr<FJsonValue>> Contents;
+			auto Content = MakeShared<FJsonObject>();
+			Content->SetStringField(TEXT("uri"), Resource.Uri);
+			Content->SetStringField(TEXT("mimeType"), Resource.MimeType);
+			Content->SetStringField(TEXT("text"), Resource.Text);
+			Contents.Add(MakeShared<FJsonValueObject>(Content));
+			ResultObj->SetArrayField(TEXT("contents"), Contents);
+			ResponseBody = FMcpJsonRpc::BuildResponse(Rpc.Id, ResultObj);
+		}
 		SendHttpResponse(ClientSocket, 200, TEXT("application/json"), ResponseBody, {}, HttpReq.Origin);
 		ClientSocket->Close();
 		SocketSub->DestroySocket(ClientSocket);
@@ -1001,7 +1122,20 @@ bool FMcpNativeTransport::ReadHttpRequest(FSocket* Socket, FParsedHttpRequest& O
 		return false;
 	}
 	OutRequest.Method = RequestParts[0];
-	OutRequest.Path = RequestParts[1];
+	{
+		FString Target = RequestParts[1];
+		FString PathPart, QueryPart;
+		if (Target.Split(TEXT("?"), &PathPart, &QueryPart))
+		{
+			OutRequest.Path = PathPart;
+			OutRequest.Query = QueryPart;
+		}
+		else
+		{
+			OutRequest.Path = Target;
+			OutRequest.Query.Empty();
+		}
+	}
 
 	// Parse headers
 	OutRequest.ContentLength = 0;
@@ -1332,16 +1466,30 @@ FString FMcpNativeTransport::HandleInitialize(
 		}
 	}
 
+	// Protocol negotiation: echo the client's version when we speak it, else
+	// answer with the newest supported version.
+	FString RequestedVersion;
+	if (Params.IsValid())
+	{
+		Params->TryGetStringField(TEXT("protocolVersion"), RequestedVersion);
+	}
+	static const TArray<FString> SupportedVersions = {
+		TEXT("2025-03-26"), TEXT("2025-06-18"), TEXT("2025-11-25")
+	};
+	const FString NegotiatedVersion = SupportedVersions.Contains(RequestedVersion)
+		? RequestedVersion : SupportedVersions.Last();
+
 	OutSessionId = FGuid::NewGuid().ToString();
 	int32 CurrentSessionCount;
 	{
 		FScopeLock Lock(&SessionMutex);
 		ActiveSessions.Add(OutSessionId, FPlatformTime::Seconds());
+		SessionEnabledDomains.Remove(OutSessionId);
 		CurrentSessionCount = ActiveSessions.Num();
 	}
 
 	auto Result = MakeShared<FJsonObject>();
-	Result->SetStringField(TEXT("protocolVersion"), TEXT("2025-03-26"));
+	Result->SetStringField(TEXT("protocolVersion"), NegotiatedVersion);
 
 	auto Capabilities = MakeShared<FJsonObject>();
 	auto ToolsCap = MakeShared<FJsonObject>();
@@ -1379,19 +1527,185 @@ FString FMcpNativeTransport::HandleInitialize(
 
 // ─── Tools List ─────────────────────────────────────────────────────────────
 
-FString FMcpNativeTransport::HandleToolsList(const TSharedPtr<FJsonValue>& Id)
+FString FMcpNativeTransport::HandleToolsList(const TSharedPtr<FJsonValue>& Id, const FString& Query, const FString& SessionId)
 {
-	TSharedPtr<FJsonObject> ToolsList = FMcpToolRegistry::Get().GetToolsResponse();
+	auto MakeMetaTool = [](const TCHAR* Name, const TCHAR* Description, TSharedPtr<FJsonObject> Props, TArray<FString> Required) -> TSharedPtr<FJsonValue>
+	{
+		auto ToolObj = MakeShared<FJsonObject>();
+		ToolObj->SetStringField(TEXT("name"), Name);
+		ToolObj->SetStringField(TEXT("description"), Description);
+		auto Schema = MakeShared<FJsonObject>();
+		Schema->SetStringField(TEXT("type"), TEXT("object"));
+		Schema->SetObjectField(TEXT("properties"), Props);
+		if (Required.Num() > 0)
+		{
+			TArray<TSharedPtr<FJsonValue>> Req;
+			for (const FString& R : Required) { Req.Add(MakeShared<FJsonValueString>(R)); }
+			Schema->SetArrayField(TEXT("required"), Req);
+		}
+		ToolObj->SetObjectField(TEXT("inputSchema"), Schema);
+		return MakeShared<FJsonValueObject>(ToolObj);
+	};
 
-	if (ToolsList.IsValid())
+	auto BuildMetaTools = [&MakeMetaTool]() -> TArray<TSharedPtr<FJsonValue>>
+	{
+		TArray<TSharedPtr<FJsonValue>> Meta;
+		{
+			auto Props = MakeShared<FJsonObject>();
+			auto QueryProp = MakeShared<FJsonObject>(); QueryProp->SetStringField(TEXT("type"), TEXT("string")); QueryProp->SetStringField(TEXT("description"), TEXT("Search query over action names, tools, and descriptions."));
+			auto DomainProp = MakeShared<FJsonObject>(); DomainProp->SetStringField(TEXT("type"), TEXT("string")); DomainProp->SetStringField(TEXT("description"), TEXT("Optional domain/tool filter."));
+			auto LimitProp = MakeShared<FJsonObject>(); LimitProp->SetStringField(TEXT("type"), TEXT("integer")); LimitProp->SetStringField(TEXT("description"), TEXT("Max results (default 15)."));
+			Props->SetObjectField(TEXT("query"), QueryProp);
+			Props->SetObjectField(TEXT("domain"), DomainProp);
+			Props->SetObjectField(TEXT("limit"), LimitProp);
+			Meta.Add(MakeMetaTool(TEXT("find_tools"), TEXT("Search the action catalog by keywords; returns matching (tool, action) pairs."), Props, {TEXT("query")}));
+		}
+		{
+			auto Props = MakeShared<FJsonObject>();
+			auto NameProp = MakeShared<FJsonObject>(); NameProp->SetStringField(TEXT("type"), TEXT("string")); NameProp->SetStringField(TEXT("description"), TEXT("Tool or tool.action name."));
+			auto ActionProp = MakeShared<FJsonObject>(); ActionProp->SetStringField(TEXT("type"), TEXT("string")); ActionProp->SetStringField(TEXT("description"), TEXT("Action name (when tool and action are passed separately)."));
+			Props->SetObjectField(TEXT("name"), NameProp);
+			Props->SetObjectField(TEXT("action"), ActionProp);
+			Meta.Add(MakeMetaTool(TEXT("describe_tool"), TEXT("Describe one tool/action: params, constraints, required set, annotations, policy verdict."), Props, {}));
+		}
+		{
+			auto Props = MakeShared<FJsonObject>();
+			auto NameProp = MakeShared<FJsonObject>(); NameProp->SetStringField(TEXT("type"), TEXT("string")); NameProp->SetStringField(TEXT("description"), TEXT("'tool.action' or tool name."));
+			auto ArgsProp = MakeShared<FJsonObject>(); ArgsProp->SetStringField(TEXT("type"), TEXT("object")); ArgsProp->SetStringField(TEXT("description"), TEXT("Arguments to forward (action injected from the name when absent)."));
+			Props->SetObjectField(TEXT("name"), NameProp);
+			Props->SetObjectField(TEXT("arguments"), ArgsProp);
+			Meta.Add(MakeMetaTool(TEXT("call_tool"), TEXT("Invoke a tool/action by name; same dispatch as tools/call."), Props, {TEXT("name")}));
+		}
+		{
+			auto Props = MakeShared<FJsonObject>();
+			auto DomainProp = MakeShared<FJsonObject>(); DomainProp->SetStringField(TEXT("type"), TEXT("string")); DomainProp->SetStringField(TEXT("description"), TEXT("Domain/tool name to enable for this session."));
+			auto PackProp = MakeShared<FJsonObject>(); PackProp->SetStringField(TEXT("type"), TEXT("string")); PackProp->SetStringField(TEXT("description"), TEXT("Optional pack name to enable."));
+			Props->SetObjectField(TEXT("domain"), DomainProp);
+			Props->SetObjectField(TEXT("pack"), PackProp);
+			Meta.Add(MakeMetaTool(TEXT("enable_toolset"), TEXT("Enable a domain or pack for this session's discovery results."), Props, {}));
+		}
+		return Meta;
+	};
+
+	// Tools mode: query ?tools=core|all|compact, else the configured default.
+	FString Mode = TEXT("all");
+	if (const UMcpAutomationBridgeSettings* Settings = GetDefault<UMcpAutomationBridgeSettings>())
+	{
+		if (!Settings->DefaultToolsMode.IsEmpty())
+		{
+			Mode = Settings->DefaultToolsMode.ToLower();
+		}
+	}
+	if (!Query.IsEmpty())
+	{
+		TArray<FString> Pairs;
+		Query.ParseIntoArray(Pairs, TEXT("&"), true);
+		for (const FString& Pair : Pairs)
+		{
+			FString Key, Value;
+			if (Pair.Split(TEXT("="), &Key, &Value) && Key.Equals(TEXT("tools"), ESearchCase::IgnoreCase))
+			{
+				Mode = Value.ToLower();
+			}
+		}
+	}
+
+	TSharedPtr<FJsonObject> ToolsList = FMcpToolRegistry::Get().GetToolsResponse();
+	if (!ToolsList.IsValid())
+	{
+		auto EmptyResult = MakeShared<FJsonObject>();
+		EmptyResult->SetArrayField(TEXT("tools"), TArray<TSharedPtr<FJsonValue>>());
+		return FMcpJsonRpc::BuildResponse(Id, EmptyResult);
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* ToolsArr = nullptr;
+	if (!ToolsList->TryGetArrayField(TEXT("tools"), ToolsArr) || !ToolsArr)
 	{
 		return FMcpJsonRpc::BuildResponse(Id, ToolsList);
 	}
 
-	auto EmptyResult = MakeShared<FJsonObject>();
-	TArray<TSharedPtr<FJsonValue>> EmptyArray;
-	EmptyResult->SetArrayField(TEXT("tools"), EmptyArray);
-	return FMcpJsonRpc::BuildResponse(Id, EmptyResult);
+	const TSet<FString> EnabledDomains = GetSessionEnabledDomains(SessionId);
+
+	TArray<TSharedPtr<FJsonValue>> OutTools;
+	if (Mode == TEXT("core"))
+	{
+		const TSet<FString> CoreNames = {
+			TEXT("inspect"), TEXT("control_actor"), TEXT("control_editor"),
+			TEXT("manage_asset"), TEXT("manage_blueprint"), TEXT("manage_level"),
+			TEXT("system_control")
+		};
+		for (const TSharedPtr<FJsonValue>& ToolVal : *ToolsArr)
+		{
+			const TSharedPtr<FJsonObject> ToolObj = ToolVal->AsObject();
+			if (!ToolObj.IsValid()) continue;
+			FString Name;
+			if (ToolObj->TryGetStringField(TEXT("name"), Name) &&
+				(CoreNames.Contains(Name) || EnabledDomains.Contains(Name.ToLower()) || EnabledDomains.Contains(TEXT("*"))))
+			{
+				OutTools.Add(ToolVal);
+			}
+		}
+		for (const TSharedPtr<FJsonValue>& Meta : BuildMetaTools())
+		{
+			OutTools.Add(Meta);
+		}
+	}
+	else if (Mode == TEXT("compact"))
+	{
+		for (const TSharedPtr<FJsonValue>& ToolVal : *ToolsArr)
+		{
+			const TSharedPtr<FJsonObject> ToolObj = ToolVal->AsObject();
+			if (!ToolObj.IsValid()) continue;
+			FString Name;
+			ToolObj->TryGetStringField(TEXT("name"), Name);
+			auto Comp = MakeShared<FJsonObject>();
+			Comp->SetStringField(TEXT("name"), Name);
+			FString Desc;
+			if (ToolObj->TryGetStringField(TEXT("description"), Desc))
+			{
+				Comp->SetStringField(TEXT("description"), Desc.Left(120));
+			}
+			// Compact inputSchema: only the action enum, no param prose.
+			auto Schema = MakeShared<FJsonObject>();
+			Schema->SetStringField(TEXT("type"), TEXT("object"));
+			auto Props = MakeShared<FJsonObject>();
+			const TSharedPtr<FJsonObject>* SrcProps = nullptr;
+			const TSharedPtr<FJsonObject> SrcSchema = ToolObj->GetObjectField(TEXT("inputSchema"));
+			if (SrcSchema.IsValid() && SrcSchema->TryGetObjectField(TEXT("properties"), SrcProps) && SrcProps)
+			{
+				const TSharedPtr<FJsonObject>* ActionProp = nullptr;
+				if ((*SrcProps)->TryGetObjectField(TEXT("action"), ActionProp) && ActionProp)
+				{
+					const TArray<TSharedPtr<FJsonValue>>* EnumArr = nullptr;
+					if ((*ActionProp)->TryGetArrayField(TEXT("enum"), EnumArr) && EnumArr)
+					{
+						auto ActObj = MakeShared<FJsonObject>();
+						ActObj->SetStringField(TEXT("type"), TEXT("string"));
+						ActObj->SetArrayField(TEXT("enum"), *EnumArr);
+						Props->SetObjectField(TEXT("action"), ActObj);
+					}
+				}
+			}
+			Schema->SetObjectField(TEXT("properties"), Props);
+			Comp->SetObjectField(TEXT("inputSchema"), Schema);
+			OutTools.Add(MakeShared<FJsonValueObject>(Comp));
+		}
+		for (const TSharedPtr<FJsonValue>& Meta : BuildMetaTools())
+		{
+			OutTools.Add(Meta);
+		}
+	}
+	else // all (default; backward compatible: the 22 canonical tools)
+	{
+		for (const TSharedPtr<FJsonValue>& ToolVal : *ToolsArr)
+		{
+			OutTools.Add(ToolVal);
+		}
+	}
+
+	auto ResultObj = MakeShared<FJsonObject>();
+	ResultObj->SetArrayField(TEXT("tools"), OutTools);
+	return FMcpJsonRpc::BuildResponse(Id, ResultObj);
 }
 
 int32 FMcpNativeTransport::GetTotalToolCount() const
@@ -1524,6 +1838,232 @@ void FMcpNativeTransport::HandleToolsCall(
 	// Resolved action for the journal and the action-agnostic reject sites below.
 	FString CallAction;
 	Arguments->TryGetStringField(TEXT("action"), CallAction);
+
+	// ── Discovery meta tools (handled on the connection thread, no GameThread) ──
+	{
+		const bool bMetaTool = ToolName == TEXT("find_tools") || ToolName == TEXT("describe_tool") ||
+			ToolName == TEXT("call_tool") || ToolName == TEXT("enable_toolset");
+		auto SendMetaResult = [&](bool bOk, const FString& Message, TSharedPtr<FJsonObject> Data, const FString& ErrorCode)
+		{
+			TSharedPtr<FJsonObject> ToolResult = FMcpJsonRpc::BuildToolResult(bOk, Message, Data, ErrorCode);
+			FString Body = FMcpJsonRpc::BuildResponse(Id, ToolResult);
+			SendHttpResponse(ClientSocket, 200, TEXT("application/json"), Body, {}, CorsOrigin);
+			ClientSocket->Close();
+			if (SocketSub) SocketSub->DestroySocket(ClientSocket);
+		};
+
+		if (bMetaTool)
+		{
+			FMcpToolCatalog::Refresh();
+			const TSharedPtr<const FMcpToolCatalog> Catalog = FMcpToolCatalog::GetCurrent();
+			if (ToolName == TEXT("find_tools"))
+			{
+				FString QueryText; FString DomainFilter; int32 Limit = 15;
+				Arguments->TryGetStringField(TEXT("query"), QueryText);
+				Arguments->TryGetStringField(TEXT("domain"), DomainFilter);
+				Arguments->TryGetNumberField(TEXT("limit"), Limit);
+				Limit = FMath::Clamp(Limit, 1, 50);
+				TArray<TSharedPtr<const FMcpCatalogEntry>> Hits = Catalog->Search(QueryText, Limit * 3);
+				auto Data = MakeShared<FJsonObject>();
+				TArray<TSharedPtr<FJsonValue>> Arr;
+				for (const auto& E : Hits)
+				{
+					if (!E.IsValid()) continue;
+					if (!DomainFilter.IsEmpty() && !E->Domain.Equals(DomainFilter, ESearchCase::IgnoreCase) &&
+						!E->Tool.Equals(DomainFilter, ESearchCase::IgnoreCase)) continue;
+					auto O = MakeShared<FJsonObject>();
+					O->SetStringField(TEXT("tool"), E->Tool);
+					O->SetStringField(TEXT("action"), E->Action);
+					O->SetStringField(TEXT("domain"), E->Domain);
+					O->SetStringField(TEXT("category"), E->Category);
+					if (!E->Description.IsEmpty()) O->SetStringField(TEXT("description"), E->Description.Left(200));
+					O->SetBoolField(TEXT("core"), E->bCore);
+					O->SetBoolField(TEXT("mutating"), E->bMutating);
+					O->SetBoolField(TEXT("readOnly"), E->bReadOnly);
+					Arr.Add(MakeShared<FJsonValueObject>(O));
+					if (Arr.Num() >= Limit) break;
+				}
+				Data->SetArrayField(TEXT("matches"), Arr);
+				Data->SetNumberField(TEXT("totalEntries"), Catalog->NumEntries());
+				SendMetaResult(true, FString::Printf(TEXT("%d match(es)"), Arr.Num()), Data, FString());
+				return;
+			}
+			if (ToolName == TEXT("describe_tool"))
+			{
+				FString Name; FString ActionArg;
+				Arguments->TryGetStringField(TEXT("name"), Name);
+				Arguments->TryGetStringField(TEXT("action"), ActionArg);
+				FString DocTool = Name, DocAction = ActionArg;
+				if (DocAction.IsEmpty() && Name.Split(TEXT("."), &DocTool, &DocAction)) {}
+				else if (DocAction.IsEmpty()) { DocTool = Name; }
+				const TSharedPtr<const FMcpCatalogEntry> Entry = Catalog->FindEntry(DocTool, DocAction);
+				if (!Entry.IsValid())
+				{
+					// Also support describing a whole tool (name only) via its action enum.
+					const TSharedPtr<const FMcpToolCatalog> Cat = Catalog;
+					if (DocAction.IsEmpty())
+					{
+						auto ToolData = MakeShared<FJsonObject>();
+						TArray<TSharedPtr<FJsonValue>> ActionsArr;
+						for (const auto& E : Cat->Entries())
+						{
+							if (E.IsValid() && E->Tool.Equals(DocTool, ESearchCase::IgnoreCase))
+							{
+								auto AO = MakeShared<FJsonObject>();
+								AO->SetStringField(TEXT("action"), E->Action);
+								AO->SetBoolField(TEXT("mutating"), E->bMutating);
+								ActionsArr.Add(MakeShared<FJsonValueObject>(AO));
+							}
+						}
+						if (ActionsArr.Num() > 0)
+						{
+							ToolData->SetStringField(TEXT("tool"), DocTool);
+							ToolData->SetArrayField(TEXT("actions"), ActionsArr);
+							SendMetaResult(true, FString::Printf(TEXT("%s: %d actions"), *DocTool, ActionsArr.Num()), ToolData, FString());
+							return;
+						}
+					}
+					SendMetaResult(false, FString::Printf(TEXT("Unknown tool/action '%s%s%s'. Use find_tools to search."),
+						*DocTool, DocAction.IsEmpty() ? TEXT("") : TEXT("."), *DocAction), nullptr, TEXT("UNKNOWN_TOOL"));
+					return;
+				}
+				const FMcpCallDecl* Decl = Entry->Decl;
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("tool"), Entry->Tool);
+				Data->SetStringField(TEXT("action"), Entry->Action);
+				Data->SetStringField(TEXT("domain"), Entry->Domain);
+				Data->SetStringField(TEXT("category"), Entry->Category);
+				if (!Entry->Description.IsEmpty()) Data->SetStringField(TEXT("description"), Entry->Description);
+				Data->SetBoolField(TEXT("core"), Entry->bCore);
+				Data->SetBoolField(TEXT("mutating"), Entry->bMutating);
+				Data->SetBoolField(TEXT("readOnly"), Entry->bReadOnly);
+				Data->SetBoolField(TEXT("transactional"), Decl ? Decl->bTransactional : true);
+				Data->SetBoolField(TEXT("codeExec"), Entry->bCodeExec);
+				const TSharedPtr<const FMcpToolPolicy> Policy = FMcpToolPolicy::GetCurrent();
+				if (Decl && Policy.IsValid())
+				{
+					Data->SetStringField(TEXT("policyVerdict"), FMcpToolPolicy::VerdictToString(Policy->Evaluate(*Decl)));
+				}
+				if (Decl)
+				{
+					TArray<TSharedPtr<FJsonValue>> ParamsArr;
+					for (const FMcpParamDecl& Param : Decl->Params)
+					{
+						if (!Param.Name) continue;
+						auto PO = MakeShared<FJsonObject>();
+						PO->SetStringField(TEXT("name"), Param.Name);
+						const TCHAR* KindName = TEXT("any");
+						switch (Param.Kind)
+						{
+						case EMcpParamKind::String: KindName = TEXT("string"); break;
+						case EMcpParamKind::Number: KindName = TEXT("number"); break;
+						case EMcpParamKind::Bool:   KindName = TEXT("boolean"); break;
+						case EMcpParamKind::Object: KindName = TEXT("object"); break;
+						case EMcpParamKind::Array:  KindName = TEXT("array"); break;
+						default: break;
+						}
+						PO->SetStringField(TEXT("type"), KindName);
+						PO->SetBoolField(TEXT("required"), Param.bRequired);
+						if (Param.EnumValues.Num() > 0)
+						{
+							TArray<TSharedPtr<FJsonValue>> EV;
+							for (const TCHAR* V : Param.EnumValues) EV.Add(MakeShared<FJsonValueString>(V));
+							PO->SetArrayField(TEXT("enum"), EV);
+						}
+						if (Param.bHasMinimum) PO->SetNumberField(TEXT("minimum"), Param.Minimum);
+						if (Param.bHasMaximum) PO->SetNumberField(TEXT("maximum"), Param.Maximum);
+						if (Param.MaxLength > 0) PO->SetNumberField(TEXT("maxLength"), Param.MaxLength);
+						if (Param.bNameLike) PO->SetBoolField(TEXT("nameLike"), true);
+						if (Param.bHasIntRange)
+						{
+							TArray<TSharedPtr<FJsonValue>> R;
+							R.Add(MakeShared<FJsonValueNumber>(Param.IntRangeMin));
+							R.Add(MakeShared<FJsonValueNumber>(Param.IntRangeMax));
+							PO->SetArrayField(TEXT("intRange"), R);
+						}
+						if (Param.AliasOf) PO->SetStringField(TEXT("aliasOf"), Param.AliasOf);
+						ParamsArr.Add(MakeShared<FJsonValueObject>(PO));
+					}
+					Data->SetArrayField(TEXT("params"), ParamsArr);
+					TArray<TSharedPtr<FJsonValue>> ReqArr;
+					for (const FMcpParamDecl& Param : Decl->Params)
+					{
+						if (Param.Name && Param.bRequired) ReqArr.Add(MakeShared<FJsonValueString>(Param.Name));
+					}
+					Data->SetArrayField(TEXT("required"), ReqArr);
+					TArray<TSharedPtr<FJsonValue>> GroupsArr;
+					for (const TConstArrayView<const TCHAR*>& Group : Decl->RequiredGroups)
+					{
+						TArray<TSharedPtr<FJsonValue>> Members;
+						for (const TCHAR* M : Group) Members.Add(MakeShared<FJsonValueString>(M));
+						GroupsArr.Add(MakeShared<FJsonValueArray>(Members));
+					}
+					if (GroupsArr.Num() > 0) Data->SetArrayField(TEXT("requiredGroups"), GroupsArr);
+				}
+				SendMetaResult(true, FString::Printf(TEXT("%s.%s"), *Entry->Tool, *Entry->Action), Data, FString());
+				return;
+			}
+			if (ToolName == TEXT("enable_toolset"))
+			{
+				FString Domain; FString Pack;
+				Arguments->TryGetStringField(TEXT("domain"), Domain);
+				Arguments->TryGetStringField(TEXT("pack"), Pack);
+				const FString Target = !Domain.IsEmpty() ? Domain : Pack;
+				if (Target.IsEmpty())
+				{
+					SendMetaResult(false, TEXT("enable_toolset requires 'domain' or 'pack'"), nullptr, TEXT("INVALID_PARAMS"));
+					return;
+				}
+				if (!EnableSessionDomain(SessionId, Target))
+				{
+					SendMetaResult(false, TEXT("session not found"), nullptr, TEXT("INVALID_SESSION"));
+					return;
+				}
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("enabled"), Target);
+				const TArray<FString> Domains = Catalog->Domains();
+				TArray<TSharedPtr<FJsonValue>> DomArr;
+				for (const FString& D : Domains) DomArr.Add(MakeShared<FJsonValueString>(D));
+				Data->SetArrayField(TEXT("domains"), DomArr);
+				SendMetaResult(true, FString::Printf(TEXT("enabled domain '%s' for this session"), *Target), Data, FString());
+				return;
+			}
+			if (ToolName == TEXT("call_tool"))
+			{
+				FString Name; FString ActionArg;
+				Arguments->TryGetStringField(TEXT("name"), Name);
+				FString CallToolName = Name, CallActionName;
+				if (!Name.Split(TEXT("."), &CallToolName, &CallActionName))
+				{
+					CallActionName = ActionArg;
+				}
+				const TSharedPtr<FJsonObject>* InnerArgs = nullptr;
+				TSharedPtr<FJsonObject> Forward = MakeShared<FJsonObject>();
+				if (Arguments->TryGetObjectField(TEXT("arguments"), InnerArgs) && InnerArgs && InnerArgs->IsValid())
+				{
+					for (const auto& Pair : (*InnerArgs)->Values)
+					{
+						Forward->SetField(Pair.Key, Pair.Value);
+					}
+				}
+				if (!CallActionName.IsEmpty() && !Forward->HasField(TEXT("action")))
+				{
+					Forward->SetStringField(TEXT("action"), CallActionName);
+					Forward->SetStringField(TEXT("subAction"), CallActionName);
+				}
+				if (CallToolName.IsEmpty())
+				{
+					SendMetaResult(false, TEXT("call_tool requires 'name' as tool or tool.action"), nullptr, TEXT("INVALID_PARAMS"));
+					return;
+				}
+				ToolName = CallToolName;
+				Arguments = Forward;
+				CallActionName = Forward->GetStringField(TEXT("action"));
+				CallAction = CallActionName;
+				// fall through: normal tools/call validation + dispatch below
+			}
+		}
+	}
 
 	// Argument validation against the published schema (arch review F7).
 	// Shipped warn-first 2026-07-02; promoted to INVALID_PARAMS rejection
@@ -1851,6 +2391,29 @@ void FMcpNativeTransport::HandleToolsCall(
 			const FMcpCallDecl* Decl = FMcpCallRegistry::Get().FindDecl(ToolName, ActionValue);
 			if (Decl)
 			{
+				// Policy gate: refuse disabled domains/tools, code execution, and
+				// mutations in read-only mode before any validation or dispatch.
+				if (const TSharedPtr<const FMcpToolPolicy> Policy = FMcpToolPolicy::GetCurrent())
+				{
+					const FMcpToolPolicy::EVerdict Verdict = Policy->Evaluate(*Decl);
+					if (Verdict != FMcpToolPolicy::EVerdict::Allowed)
+					{
+						const TSharedRef<FJsonObject> Envelope =
+							Policy->MakeRefusalEnvelope(ToolName, ActionValue, Verdict);
+						JournalReject(ActionValue, TEXT("POLICY_REFUSED"),
+							FMcpToolPolicy::VerdictToString(Verdict), {});
+						UE_LOG(LogMcpNativeTransport, Warning,
+							TEXT("tools/call refused by policy: %s.%s (%s)"),
+							*ToolName, *ActionValue, FMcpToolPolicy::VerdictToString(Verdict));
+						TSharedPtr<FJsonObject> ToolResult = FMcpJsonRpc::BuildToolResult(
+							false, Envelope->GetStringField(TEXT("message")), Envelope, TEXT("POLICY_REFUSED"));
+						FString Body = FMcpJsonRpc::BuildResponse(Id, ToolResult);
+						SendHttpResponse(ClientSocket, 200, TEXT("application/json"), Body, {}, CorsOrigin);
+						ClientSocket->Close();
+						if (SocketSub) SocketSub->DestroySocket(ClientSocket);
+						return;
+					}
+				}
 				TArray<FString> ForeignParams;
 				for (const auto& Pair : Arguments->Values)
 				{
@@ -2555,6 +3118,31 @@ void FMcpNativeTransport::TouchSession(const FString& SessionId)
 	{
 		*LastActivity = FPlatformTime::Seconds();
 	}
+}
+
+bool FMcpNativeTransport::EnableSessionDomain(const FString& SessionId, const FString& Domain)
+{
+	if (SessionId.IsEmpty() || Domain.IsEmpty())
+	{
+		return false;
+	}
+	FScopeLock Lock(&SessionMutex);
+	if (!ActiveSessions.Contains(SessionId))
+	{
+		return false;
+	}
+	SessionEnabledDomains.FindOrAdd(SessionId).Add(Domain.ToLower());
+	return true;
+}
+
+TSet<FString> FMcpNativeTransport::GetSessionEnabledDomains(const FString& SessionId) const
+{
+	FScopeLock Lock(&SessionMutex);
+	if (const TSet<FString>* Found = SessionEnabledDomains.Find(SessionId))
+	{
+		return *Found;
+	}
+	return TSet<FString>();
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

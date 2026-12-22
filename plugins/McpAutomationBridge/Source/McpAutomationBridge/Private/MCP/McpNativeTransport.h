@@ -66,6 +66,7 @@ private:
 	{
 		FString Method;      // "GET", "POST", or "DELETE"
 		FString Path;        // "/mcp"
+		FString Query;       // raw query string after '?' (may be empty)
 		FString Body;
 		FString SessionId;   // from Mcp-Session-Id header
 		FString Accept;      // from Accept header
@@ -123,13 +124,15 @@ private:
 	// JSON-RPC method handlers (return response body string)
 	FString HandleInitialize(const TSharedPtr<FJsonObject>& Params,
 		const TSharedPtr<FJsonValue>& Id, FString& OutSessionId);
-	FString HandleToolsList(const TSharedPtr<FJsonValue>& Id);
+	FString HandleToolsList(const TSharedPtr<FJsonValue>& Id, const FString& Query, const FString& SessionId);
 	void HandleToolsCall(const TSharedPtr<FJsonObject>& Params,
 		const TSharedPtr<FJsonValue>& Id, FSocket* ClientSocket,
 		const FString& SessionId, const FString& CorsOrigin);
 
 	// Session validation
 	ESessionValidationResult ValidateSession(const FString& SessionId, FString& OutError);
+	bool EnableSessionDomain(const FString& SessionId, const FString& Domain);
+	TSet<FString> GetSessionEnabledDomains(const FString& SessionId) const;
 	static int32 GetSessionValidationStatusCode(ESessionValidationResult Result);
 	void TouchSession(const FString& SessionId);
 
@@ -159,6 +162,7 @@ private:
 
 	// Session state (multi-session, with activity tracking)
 	TMap<FString, double> ActiveSessions;  // SessionId → LastActivityTime
+	TMap<FString, TSet<FString>> SessionEnabledDomains;  // SessionId → enabled domains/packs
 	mutable FCriticalSection SessionMutex;
 
 	static constexpr double SessionTimeoutSeconds = 3600.0;  // 1 hour

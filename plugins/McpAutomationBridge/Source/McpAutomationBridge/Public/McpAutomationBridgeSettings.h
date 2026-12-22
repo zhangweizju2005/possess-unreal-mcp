@@ -55,6 +55,12 @@ public:
                 ClampMin = "1024", ClampMax = "65535"))
     int32 NativeMCPPort = 3000;
 
+    /** Default tools/list mode: "all" (default, 22 canonical tools) | "core" | "compact".
+     *  Query parameter ?tools=core|all|compact overrides per request. */
+    UPROPERTY(config, EditAnywhere, Category = "Native MCP",
+        meta = (DisplayName = "Default Tools Mode", EditCondition = "bEnableNativeMCP"))
+    FString DefaultToolsMode;
+
     /** Additional instructions sent to AI clients in the MCP initialize response.
      * Use this to describe your project, conventions, or constraints.
      * Appended after the default server instructions from server-info.json. */
