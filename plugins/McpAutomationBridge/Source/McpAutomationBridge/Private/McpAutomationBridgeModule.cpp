@@ -1,4 +1,5 @@
 #include "ISettingsModule.h"
+#include "MCP/Extensions/McpRuntimeTools.h"
 #include "McpAutomationBridgeSettings.h"
 
 #include "CoreMinimal.h"
@@ -36,6 +37,10 @@ public:
         UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(
             this, &FMcpAutomationBridgeModule::RegisterStatusBarWidget));
 #endif
+        // Function-style runtime tool family (WS-4); registers once and is a
+        // no-op afterwards. Registered here (module startup) before the native
+        // transport is created by the subsystem.
+        McpRuntimeTools::RegisterAll();
     }
 
     /**

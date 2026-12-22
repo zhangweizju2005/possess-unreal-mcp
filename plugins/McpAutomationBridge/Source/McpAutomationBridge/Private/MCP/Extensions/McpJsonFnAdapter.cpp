@@ -33,9 +33,9 @@ FMcpCall_JsonFn::FMcpCall_JsonFn(FString InTool, FString InAction, FString InDes
 	{
 		SchemaFragment->SetObjectField(TEXT("properties"), MakeShared<FJsonObject>());
 	}
-	Decl.Tool = *ToolName;
-	Decl.Action = *ActionName;
-	Decl.Flags = Flags;
+	// Derive the validation decl (params/required/constraints) directly from
+	// the JSON schema object so runtime checks match the registered schema.
+	Decl = McpDeriveDeclFromSchema(*ToolName, *ActionName, Flags, SchemaFragment);
 }
 
 void FMcpCall_JsonFn::AppendSchema(FMcpSchemaBuilder& Builder) const

@@ -189,3 +189,9 @@ private:
  */
 MCPTOOLSCHEMA_API const FMcpCallDecl& McpDeriveDecl(const TCHAR* Tool, const TCHAR* Action,
                                   EMcpCallFlags Flags, void (*SchemaFn)(FMcpSchemaBuilder&));
+
+/** Derive a decl from an already-built JSON schema object (used by call
+ *  adapters whose schema is data rather than an authored SchemaFn). The
+ *  returned reference lives in the same grow-only pools as McpDeriveDecl. */
+MCPTOOLSCHEMA_API const FMcpCallDecl& McpDeriveDeclFromSchema(const TCHAR* Tool, const TCHAR* Action,
+                                  EMcpCallFlags Flags, const TSharedPtr<class FJsonObject>& Schema);

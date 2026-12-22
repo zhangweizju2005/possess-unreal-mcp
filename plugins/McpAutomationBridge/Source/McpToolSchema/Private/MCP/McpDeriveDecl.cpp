@@ -285,27 +285,31 @@ static TConstArrayView<FMcpParamDecl> McpDeriveElement(
     return Elem;
 }
 
-const FMcpCallDecl& McpDeriveDecl(const TCHAR* Tool, const TCHAR* Action,
-                                  EMcpCallFlags Flags, void (*SchemaFn)(FMcpSchemaBuilder&))
+static FCriticalSection& DeriveMutex()
 {
     static FCriticalSection Mutex;
-    FScopeLock Lock(&Mutex);
+    return Mutex;
+}
 
-    // Grow-only owning pools: the returned decl and everything its views point at
-    // must outlive the call.
-    static FMcpNamePool                     NamePools;
-    static FMcpParamPool                    ParamPools;
-    static FMcpConstraintPool               ConstraintPools;
-    static TArray<TUniquePtr<FMcpCallDecl>> DeclPool;
-    // Required-group pools (Feature 1): stable member-name strings, the TCHAR*
-    // pointers into them (grouped contiguously), and one view per group.
-    static TArray<TUniquePtr<TArray<FString>>>                       GroupNamePools;
-    static TArray<TUniquePtr<TArray<const TCHAR*>>>                  GroupPtrPools;
-    static TArray<TUniquePtr<TArray<TConstArrayView<const TCHAR*>>>> GroupViewPools;
+static FMcpNamePool&                    DeriveNamePools()   { static FMcpNamePool P; return P; }
+static FMcpParamPool&                   DeriveParamPools()  { static FMcpParamPool P; return P; }
+static FMcpConstraintPool&              DeriveConstraintPools() { static FMcpConstraintPool P; return P; }
+static TArray<TUniquePtr<FMcpCallDecl>>& DeriveDeclPool()    { static TArray<TUniquePtr<FMcpCallDecl>> P; return P; }
+static TArray<TUniquePtr<TArray<FString>>>&                       DeriveGroupNamePools() { static TArray<TUniquePtr<TArray<FString>>> P; return P; }
+static TArray<TUniquePtr<TArray<const TCHAR*>>>&                  DeriveGroupPtrPools()  { static TArray<TUniquePtr<TArray<const TCHAR*>>> P; return P; }
+static TArray<TUniquePtr<TArray<TConstArrayView<const TCHAR*>>>>& DeriveGroupViewPools() { static TArray<TUniquePtr<TArray<TConstArrayView<const TCHAR*>>>> P; return P; }
 
-    FMcpSchemaBuilder Builder;
-    SchemaFn(Builder);
-    const TSharedPtr<FJsonObject> Schema = Builder.Build();
+static const FMcpCallDecl& McpDeriveFromBuiltSchema(const TCHAR* Tool, const TCHAR* Action,
+                                  EMcpCallFlags Flags, const TSharedPtr<FJsonObject>& Schema,
+                                  const TArray<TArray<FString>>* AuthoredGroups)
+{
+    FMcpNamePool& NamePools = DeriveNamePools();
+    FMcpParamPool& ParamPools = DeriveParamPools();
+    FMcpConstraintPool& ConstraintPools = DeriveConstraintPools();
+    TArray<TUniquePtr<FMcpCallDecl>>& DeclPool = DeriveDeclPool();
+    TArray<TUniquePtr<TArray<FString>>>& GroupNamePools = DeriveGroupNamePools();
+    TArray<TUniquePtr<TArray<const TCHAR*>>>& GroupPtrPools = DeriveGroupPtrPools();
+    TArray<TUniquePtr<TArray<TConstArrayView<const TCHAR*>>>>& GroupViewPools = DeriveGroupViewPools();
 
     FMcpCallDecl& Decl = *DeclPool.Add_GetRef(MakeUnique<FMcpCallDecl>());
     Decl.Tool = Tool; Decl.Action = Action; Decl.Flags = Flags;
@@ -326,25 +330,25 @@ const FMcpCallDecl& McpDeriveDecl(const TCHAR* Tool, const TCHAR* Action,
 
     // Required any-of groups: authored via FMcpSchemaBuilder::RequiredAnyOf(), read
     // back here — they never appear in the built JSON (published schema unchanged).
-    const TArray<TArray<FString>>& AuthoredGroups = Builder.GetRequiredGroups();
-    if (AuthoredGroups.Num() > 0)
+    if (AuthoredGroups && AuthoredGroups->Num() > 0)
     {
+        const TArray<TArray<FString>>& GroupsRef = *AuthoredGroups;
         TArray<FString>&                       GNames = *GroupNamePools.Add_GetRef(MakeUnique<TArray<FString>>());
         TArray<const TCHAR*>&                  GPtrs  = *GroupPtrPools.Add_GetRef(MakeUnique<TArray<const TCHAR*>>());
         TArray<TConstArrayView<const TCHAR*>>& GViews = *GroupViewPools.Add_GetRef(MakeUnique<TArray<TConstArrayView<const TCHAR*>>>());
 
         int32 Total = 0;
-        for (const TArray<FString>& G : AuthoredGroups) { Total += G.Num(); }
+        for (const TArray<FString>& G : GroupsRef) { Total += G.Num(); }
         GNames.Reserve(Total);                        // pass 1: stable member strings
-        for (const TArray<FString>& G : AuthoredGroups)
+        for (const TArray<FString>& G : GroupsRef)
         {
             for (const FString& Member : G) { GNames.Add(Member); }
         }
         GPtrs.Reserve(Total);                         // pass 2: TCHAR* into GNames (aligned)
         for (const FString& Member : GNames) { GPtrs.Add(*Member); }
-        GViews.Reserve(AuthoredGroups.Num());         // pass 3: one contiguous slice per group
+        GViews.Reserve(GroupsRef.Num());         // pass 3: one contiguous slice per group
         int32 Off = 0;
-        for (const TArray<FString>& G : AuthoredGroups)
+        for (const TArray<FString>& G : GroupsRef)
         {
             GViews.Add(TConstArrayView<const TCHAR*>(GPtrs.GetData() + Off, G.Num()));
             Off += G.Num();
@@ -352,4 +356,22 @@ const FMcpCallDecl& McpDeriveDecl(const TCHAR* Tool, const TCHAR* Action,
         Decl.RequiredGroups = GViews;
     }
     return Decl;
+}
+
+
+const FMcpCallDecl& McpDeriveDecl(const TCHAR* Tool, const TCHAR* Action,
+                                  EMcpCallFlags Flags, void (*SchemaFn)(FMcpSchemaBuilder&))
+{
+    FScopeLock Lock(&DeriveMutex());
+    FMcpSchemaBuilder Builder;
+    SchemaFn(Builder);
+    const TSharedPtr<FJsonObject> Schema = Builder.Build();
+    return McpDeriveFromBuiltSchema(Tool, Action, Flags, Schema, &Builder.GetRequiredGroups());
+}
+
+const FMcpCallDecl& McpDeriveDeclFromSchema(const TCHAR* Tool, const TCHAR* Action,
+                                            EMcpCallFlags Flags, const TSharedPtr<FJsonObject>& Schema)
+{
+    FScopeLock Lock(&DeriveMutex());
+    return McpDeriveFromBuiltSchema(Tool, Action, Flags, Schema, nullptr);
 }
