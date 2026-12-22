@@ -44,6 +44,20 @@ FMcpCall* FMcpCallRegistry::FindCall(const FString& Tool, const FString& Action)
 	return Found ? Found->Get() : nullptr;
 }
 
+TArray<const FMcpCallDecl*> FMcpCallRegistry::GetAllDecls() const
+{
+	TArray<const FMcpCallDecl*> Result;
+	Result.Reserve(DeclsByKey.Num());
+	for (const TPair<FString, const FMcpCallDecl*>& Pair : DeclsByKey)
+	{
+		if (Pair.Value)
+		{
+			Result.Add(Pair.Value);
+		}
+	}
+	return Result;
+}
+
 TArray<FMcpCall*> FMcpCallRegistry::CallsForTool(const FString& Tool) const
 {
 	TArray<FMcpCall*> Result;

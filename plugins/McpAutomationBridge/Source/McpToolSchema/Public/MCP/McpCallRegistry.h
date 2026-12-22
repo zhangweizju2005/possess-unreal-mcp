@@ -35,8 +35,25 @@ enum class EMcpCallFlags : uint8
 	// Needs a live GEditor; Execute() rejects (EDITOR_NOT_AVAILABLE /
 	// NOT_IMPLEMENTED outside editor builds) before Run() sees the call.
 	RequiresEditor = 1 << 2,
+	// Runs arbitrary code/scripts (policy refuses unless explicitly allowed).
+	CodeExec = 1 << 3,
+	// Irreversible or heavily destructive (delete asset/level, overwrite file).
+	Destructive = 1 << 4,
+	// Observes runtime state (PIE/screenshot/perf); not a pure editor mutation.
+	Observes = 1 << 5,
+	// Mutating call that cannot be wrapped in a single undo transaction
+	// (asset creation/deletion, saves, disk writes).
+	NonTransactional = 1 << 6,
 };
 ENUM_CLASS_FLAGS(EMcpCallFlags)
+
+enum class EMcpVectorShape : uint8
+{
+	None,
+	Vector,   // [x, y, z]
+	Vector2D, // [x, y]
+	Rotator,  // [pitch, yaw, roll] or {pitch, yaw, roll}
+};
 
 struct FMcpParamDecl
 {
@@ -53,6 +70,22 @@ struct FMcpParamDecl
 	// The pointed-to arrays live in McpDeriveDecl's grow-only pools (process lifetime).
 	TConstArrayView<FMcpParamDecl> Members;
 	TConstArrayView<FMcpParamDecl> Element;
+
+	// Constraint annotations, derived from the same authored schema fragment as
+	// the published JSON Schema (schema-from-decls). Backed by derive pools.
+	TConstArrayView<const TCHAR*> EnumValues; // closed value set
+	bool bHasMinimum = false;
+	double Minimum = 0.0;
+	bool bHasMaximum = false;
+	double Maximum = 0.0;
+	int32 MaxLength = 0;                       // 0 = unspecified
+	bool bNameLike = false;                    // value is a name/path (limited length, no "//")
+	EMcpVectorShape VectorShape = EMcpVectorShape::None;
+	bool bHasIntRange = false;
+	double IntRangeMin = 0.0;
+	double IntRangeMax = 0.0;
+	const TCHAR* AliasOf = nullptr;            // legacy alias param name this one replaces
+	const TCHAR* DefaultJson = nullptr;        // authored default, serialized JSON
 };
 
 struct FMcpCallDecl
@@ -67,6 +100,18 @@ struct FMcpCallDecl
 	// FMcpSchemaBuilder::RequiredAnyOf() and never emitted into the published JSON.
 	// Backed by McpDeriveDecl's grow-only pools (process lifetime).
 	TConstArrayView<TConstArrayView<const TCHAR*>> RequiredGroups;
+
+	// Action annotations (derived from Flags plus catalog defaults).
+	const TCHAR* Domain = nullptr;   // catalog domain; defaults to Tool
+	const TCHAR* Pack = nullptr;     // optional on-demand pack (nullptr = always visible)
+	bool bCore = false;              // always visible in `core` tool mode
+	bool bMutating = false;
+	bool bTransactional = true;      // false: creation/deletion/save-like steps
+	bool bReadOnly = false;
+	bool bDestructive = false;
+	bool bIdempotent = false;
+	bool bCodeExec = false;
+	bool bObserves = false;
 };
 
 /**
@@ -124,6 +169,9 @@ public:
 
 	/** Every classed call belonging to Tool (case-insensitive), for schema folding. */
 	TArray<FMcpCall*> CallsForTool(const FString& Tool) const;
+
+	/** Every registered decl (snapshot for the catalog). Order is map order; callers sort. */
+	TArray<const FMcpCallDecl*> GetAllDecls() const;
 
 	int32 NumDecls() const { return DeclsByKey.Num(); }
 

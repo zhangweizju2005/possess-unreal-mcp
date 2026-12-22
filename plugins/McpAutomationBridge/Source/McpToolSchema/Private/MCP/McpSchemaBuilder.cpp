@@ -11,6 +11,21 @@ FMcpSchemaBuilder::FMcpSchemaBuilder()
 void FMcpSchemaBuilder::AddProperty(const FString& Name, const TSharedPtr<FJsonObject>& PropSchema)
 {
 	Properties->SetObjectField(Name, PropSchema);
+	LastPropertyName = Name;
+}
+
+TSharedPtr<FJsonObject> FMcpSchemaBuilder::GetLastProperty() const
+{
+	if (LastPropertyName.IsEmpty())
+	{
+		return nullptr;
+	}
+	const TSharedPtr<FJsonObject>* Found = nullptr;
+	if (Properties->TryGetObjectField(LastPropertyName, Found) && Found)
+	{
+		return *Found;
+	}
+	return nullptr;
 }
 
 FMcpSchemaBuilder& FMcpSchemaBuilder::String(const FString& Name, const FString& Description)
@@ -211,4 +226,175 @@ TSharedPtr<FJsonObject> FMcpSchemaBuilder::Build() const
 	}
 
 	return Schema;
+}
+
+// --- constraint methods ----------------------------------------------------
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Enum(const TArray<FString>& Values)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		TArray<TSharedPtr<FJsonValue>> EnumValues;
+		for (const FString& Value : Values)
+		{
+			EnumValues.Add(MakeShared<FJsonValueString>(Value));
+		}
+		Prop->SetArrayField(TEXT("enum"), EnumValues);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Minimum(double Value)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetNumberField(TEXT("minimum"), Value);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Maximum(double Value)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetNumberField(TEXT("maximum"), Value);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Default(const FString& Value)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetStringField(TEXT("default"), Value);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Default(const TCHAR* Value)
+{
+	return Default(FString(Value ? Value : TEXT("")));
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Default(double Value)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetNumberField(TEXT("default"), Value);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Default(bool Value)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetBoolField(TEXT("default"), Value);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::Items(TFunction<void(FMcpSchemaBuilder&)> ItemBuilder)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		FMcpSchemaBuilder Sub;
+		if (ItemBuilder)
+		{
+			ItemBuilder(Sub);
+		}
+		auto ItemsObj = MakeShared<FJsonObject>();
+		ItemsObj->SetStringField(TEXT("type"), TEXT("object"));
+		ItemsObj->SetObjectField(TEXT("properties"), Sub.Properties);
+		if (Sub.RequiredFields.Num() > 0)
+		{
+			TArray<TSharedPtr<FJsonValue>> Req;
+			for (const FString& Name : Sub.RequiredFields)
+			{
+				Req.Add(MakeShared<FJsonValueString>(Name));
+			}
+			ItemsObj->SetArrayField(TEXT("required"), Req);
+		}
+		Prop->SetObjectField(TEXT("items"), ItemsObj);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::AdditionalProperties(bool bAllowed)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetBoolField(TEXT("additionalProperties"), bAllowed);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::NameLike(bool bEnabled)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetBoolField(TEXT("x-mcp-nameLike"), bEnabled);
+		if (bEnabled)
+		{
+			if (!Prop->HasField(TEXT("maxLength")))
+			{
+				Prop->SetNumberField(TEXT("maxLength"), 960);
+			}
+		}
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::MaxLength(int32 Length)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		if (Length > 0)
+		{
+			Prop->SetNumberField(TEXT("maxLength"), Length);
+		}
+		else
+		{
+			Prop->RemoveField(TEXT("maxLength"));
+		}
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::VectorShape(EMcpVectorShape Shape)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		const TCHAR* ShapeName = TEXT("none");
+		switch (Shape)
+		{
+		case EMcpVectorShape::Vector:   ShapeName = TEXT("vector"); break;
+		case EMcpVectorShape::Vector2D: ShapeName = TEXT("vector2d"); break;
+		case EMcpVectorShape::Rotator:  ShapeName = TEXT("rotator"); break;
+		default: break;
+		}
+		Prop->SetStringField(TEXT("x-mcp-vectorShape"), ShapeName);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::IntRange(double Min, double Max)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		TArray<TSharedPtr<FJsonValue>> Range;
+		Range.Add(MakeShared<FJsonValueNumber>(Min));
+		Range.Add(MakeShared<FJsonValueNumber>(Max));
+		Prop->SetArrayField(TEXT("x-mcp-intRange"), Range);
+	}
+	return *this;
+}
+
+FMcpSchemaBuilder& FMcpSchemaBuilder::AliasOf(const FString& ParamName)
+{
+	if (auto Prop = GetLastProperty())
+	{
+		Prop->SetStringField(TEXT("x-mcp-aliasOf"), ParamName);
+	}
+	return *this;
 }

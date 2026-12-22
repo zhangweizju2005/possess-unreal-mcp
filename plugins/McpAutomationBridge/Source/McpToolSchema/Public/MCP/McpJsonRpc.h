@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "MCP/McpResult.h"
 
 /** Why the request was rejected (if bValid == false). */
 enum class EMcpJsonRpcError : uint8
@@ -58,6 +59,16 @@ public:
 		bool bSuccess, const FString& Message,
 		const TSharedPtr<FJsonObject>& Data = nullptr,
 		const FString& ErrorCode = FString());
+
+	/** Overload carrying image content blocks (rendered as MCP image content). */
+	static TSharedPtr<FJsonObject> BuildToolResult(
+		bool bSuccess, const FString& Message,
+		const TSharedPtr<FJsonObject>& Data,
+		const FString& ErrorCode,
+		const TArray<FMcpImageBlock>& Images);
+
+	/** Convenience: render an FMcpResult (success flag, message, data, error code, images). */
+	static TSharedPtr<FJsonObject> BuildToolResult(const FMcpResult& Result);
 
 private:
 	/** Serialize a JSON object to a compact string. */

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "MCP/McpCallRegistry.h"
 
 /**
  * Fluent builder for JSON Schema objects used as MCP tool inputSchema.
@@ -30,6 +31,45 @@ public:
 	/** String property constrained to an enum of values. */
 	FMcpSchemaBuilder& StringEnum(const FString& Name, const TArray<FString>& Values,
 		const FString& Description);
+
+	// --- Constraint methods: apply to the most recently added property --------
+	// They write JSON Schema keywords (standard plus x-mcp-* extensions) that
+	// McpDeriveDecl() reads back into FMcpParamDecl, so published schema and
+	// runtime validation come from the same authored fragment.
+
+	/** Closed value set for the last property. */
+	FMcpSchemaBuilder& Enum(const TArray<FString>& Values);
+
+	/** Inclusive numeric bounds for the last property. */
+	FMcpSchemaBuilder& Minimum(double Value);
+	FMcpSchemaBuilder& Maximum(double Value);
+
+	/** Default value for the last property. */
+	FMcpSchemaBuilder& Default(const FString& Value);
+	FMcpSchemaBuilder& Default(const TCHAR* Value);
+	FMcpSchemaBuilder& Default(double Value);
+	FMcpSchemaBuilder& Default(bool Value);
+
+	/** Element schema for the last array property (builder variant of Items). */
+	FMcpSchemaBuilder& Items(TFunction<void(FMcpSchemaBuilder&)> ItemBuilder);
+
+	/** Whether objects/arrays may carry undeclared members. */
+	FMcpSchemaBuilder& AdditionalProperties(bool bAllowed);
+
+	/** Marks the last string property as a name/path (bounded length, no "//"). */
+	FMcpSchemaBuilder& NameLike(bool bEnabled = true);
+
+	/** Maximum string length for the last property (0 clears it). */
+	FMcpSchemaBuilder& MaxLength(int32 Length);
+
+	/** Declares the expected vector/rotator shape of the last property. */
+	FMcpSchemaBuilder& VectorShape(EMcpVectorShape Shape);
+
+	/** Inclusive integer range for the last property. */
+	FMcpSchemaBuilder& IntRange(double Min, double Max);
+
+	/** Legacy alias parameter name replaced by the last property. */
+	FMcpSchemaBuilder& AliasOf(const FString& ParamName);
 
 	/** String property fixed to a single constant value (JSON Schema `const`).
 	 *  The discriminator in per-action oneOf branches (Phase 3 per-action schemas). */
@@ -84,6 +124,8 @@ private:
 	TSharedPtr<FJsonObject> Properties;
 	TArray<FString> RequiredFields;
 	TArray<TArray<FString>> RequiredGroups;
+	FString LastPropertyName;
 
 	void AddProperty(const FString& Name, const TSharedPtr<FJsonObject>& PropSchema);
+	TSharedPtr<FJsonObject> GetLastProperty() const;
 };

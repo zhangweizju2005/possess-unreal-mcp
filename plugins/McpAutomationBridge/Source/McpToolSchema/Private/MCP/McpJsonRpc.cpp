@@ -100,6 +100,14 @@ TSharedPtr<FJsonObject> FMcpJsonRpc::BuildToolResult(
 	bool bSuccess, const FString& Message,
 	const TSharedPtr<FJsonObject>& Data, const FString& ErrorCode)
 {
+	return BuildToolResult(bSuccess, Message, Data, ErrorCode, TArray<FMcpImageBlock>());
+}
+
+TSharedPtr<FJsonObject> FMcpJsonRpc::BuildToolResult(
+	bool bSuccess, const FString& Message,
+	const TSharedPtr<FJsonObject>& Data, const FString& ErrorCode,
+	const TArray<FMcpImageBlock>& Images)
+{
 	auto Result = MakeShared<FJsonObject>();
 
 	TArray<TSharedPtr<FJsonValue>> Content;
@@ -127,6 +135,20 @@ TSharedPtr<FJsonObject> FMcpJsonRpc::BuildToolResult(
 	TextContent->SetStringField(TEXT("text"), Text);
 	Content.Add(MakeShared<FJsonValueObject>(TextContent));
 
+	// Image content blocks ride after the text block (MCP content[] union).
+	for (const FMcpImageBlock& Image : Images)
+	{
+		if (Image.DataBase64.IsEmpty())
+		{
+			continue;
+		}
+		auto ImageContent = MakeShared<FJsonObject>();
+		ImageContent->SetStringField(TEXT("type"), TEXT("image"));
+		ImageContent->SetStringField(TEXT("mimeType"), Image.MimeType.IsEmpty() ? TEXT("image/png") : Image.MimeType);
+		ImageContent->SetStringField(TEXT("data"), Image.DataBase64);
+		Content.Add(MakeShared<FJsonValueObject>(ImageContent));
+	}
+
 	Result->SetArrayField(TEXT("content"), Content);
 	Result->SetBoolField(TEXT("isError"), !bSuccess);
 
@@ -144,9 +166,18 @@ TSharedPtr<FJsonObject> FMcpJsonRpc::BuildToolResult(
 	{
 		Structured->SetObjectField(TEXT("data"), Data);
 	}
+	if (Images.Num() > 0)
+	{
+		Structured->SetNumberField(TEXT("imageCount"), Images.Num());
+	}
 	Result->SetObjectField(TEXT("structuredContent"), Structured);
 
 	return Result;
+}
+
+TSharedPtr<FJsonObject> FMcpJsonRpc::BuildToolResult(const FMcpResult& InResult)
+{
+	return BuildToolResult(InResult.bOk, InResult.Message, InResult.Data, InResult.ErrorCode, InResult.Images);
 }
 
 FString FMcpJsonRpc::JsonToString(const TSharedPtr<FJsonObject>& Obj)
