@@ -10171,6 +10171,10 @@
           "description": "execute_python: opt out of the modal-API guard (reload_packages / *_with_dialog / EditorDialog are blocked by default — a modal dialog permanently freezes a headless editor). Only pass true when the exact call cannot prompt.",
           "type": "boolean"
         },
+        "atomic": {
+          "description": "batch: run all items inside one undo transaction; on any failure every mutation rolls back (default false).",
+          "type": "boolean"
+        },
         "boostPlayerLocation": {
           "description": "configure_texture_streaming: boost streaming around the active camera location.",
           "type": "boolean"
