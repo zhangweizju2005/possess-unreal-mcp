@@ -38,6 +38,13 @@ FMcpCall_JsonFn::FMcpCall_JsonFn(FString InTool, FString InAction, FString InDes
 	Decl = McpDeriveDeclFromSchema(*ToolName, *ActionName, Flags, SchemaFragment);
 }
 
+FMcpCall_JsonFn::FMcpCall_JsonFn(FString InTool, FString InAction, FString InDescription,
+	TSharedPtr<FJsonObject> InSchema, EMcpCallFlags InFlags, FMcpJsonFnContext InCtxFn)
+	: FMcpCall_JsonFn(MoveTemp(InTool), MoveTemp(InAction), MoveTemp(InDescription), MoveTemp(InSchema), InFlags, FMcpJsonFn())
+{
+	CtxFn = MoveTemp(InCtxFn);
+}
+
 void FMcpCall_JsonFn::AppendSchema(FMcpSchemaBuilder& Builder) const
 {
 	if (!SchemaFragment.IsValid())
@@ -85,7 +92,7 @@ void FMcpCall_JsonFn::AppendSchema(FMcpSchemaBuilder& Builder) const
 bool FMcpCall_JsonFn::Run(UMcpAutomationBridgeSubsystem& Subsystem, const FString& RequestId,
 	const TSharedPtr<FJsonObject>& Payload, FMcpResponseHandle ResponseHandle)
 {
-	if (!Fn)
+	if (!Fn && !CtxFn)
 	{
 		Subsystem.SendAutomationError(ResponseHandle, RequestId,
 			TEXT("JsonFn tool has no implementation"), TEXT("NOT_IMPLEMENTED"));
@@ -177,7 +184,7 @@ bool FMcpCall_JsonFn::Run(UMcpAutomationBridgeSubsystem& Subsystem, const FStrin
 		return true;
 	}
 
-	FMcpResult Result = Fn(Payload);
+	FMcpResult Result = CtxFn ? CtxFn(Payload, Subsystem, RequestId) : Fn(Payload);
 
 	// Image blocks ride the data envelope as an internal `_mcpImages` array;
 	// the native transport's completion path lifts them into MCP image content
@@ -206,6 +213,14 @@ bool FMcpCall_JsonFn::Run(UMcpAutomationBridgeSubsystem& Subsystem, const FStrin
 		Subsystem.SendAutomationResponse(ResponseHandle, RequestId, false, Result.Message, OutData, Result.ErrorCode);
 	}
 	return true;
+}
+
+void FMcpJsonFnRegistry::RegisterJsonFnToolCtx(const FString& Tool, const FString& Action,
+	const FString& Description, const TSharedPtr<FJsonObject>& Schema,
+	EMcpCallFlags Flags, FMcpJsonFnContext CtxFn)
+{
+	FMcpCall_JsonFn* Call = new FMcpCall_JsonFn(Tool, Action, Description, Schema, Flags, MoveTemp(CtxFn));
+	FMcpCallRegistry::Get().RegisterCall(TUniquePtr<FMcpCall>(Call));
 }
 
 void FMcpJsonFnRegistry::RegisterJsonFnTool(const FString& Tool, const FString& Action,

@@ -1,0 +1,644 @@
+// McpCodeRevisionTools.cpp — git-managed source revision + UBT build + editor
+// restart tools (WS-6), registered as the `manage_code` JsonFn tool family.
+//
+// Linux has no Live Coding module (WITH_LIVE_CODING == 0). The replacement
+// loop is:
+//   manage_code.checkpoint -> edit source -> manage_code.diff
+//     -> manage_code.run_ubt (parsed diagnostics)
+//     -> restart the editor -> verify over MCP
+//   or manage_code.restore on failure.
+//
+// Path allowlist: Source/**, Config/**, Plugins/*/Source/** (relative to the
+// project root). Intermediate/, Binaries/, Saved/ and .git are refused.
+
+#include "MCP/Extensions/McpJsonFnAdapter.h"
+#include "MCP/Extensions/McpCodeRevisionTools.h"
+#include "MCP/McpSchemaBuilder.h"
+#include "McpAutomationBridgeSubsystem.h"
+
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/DateTime.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
+#include "Misc/Guid.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+
+namespace
+{
+	FCriticalSection& CodeMutex()
+	{
+		static FCriticalSection Mutex;
+		return Mutex;
+	}
+
+	FString ProjectRoot()
+	{
+		// Optional override (tests use a temporary git repository); defaults to
+		// the current Unreal project directory.
+		const FString Override = FPlatformMisc::GetEnvironmentVariable(TEXT("MCP_CODE_ROOT"));
+		if (!Override.IsEmpty() && IFileManager::Get().DirectoryExists(*Override))
+		{
+			return FPaths::ConvertRelativePathToFull(Override);
+		}
+		return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+	}
+
+	bool RunGit(const FString& Args, FString& OutStdOut, FString& OutStdErr, int32& OutCode)
+	{
+		const FString FullArgs = FString::Printf(TEXT("-C \"%s\" %s"), *ProjectRoot(), *Args);
+		return FPlatformProcess::ExecProcess(TEXT("git"), *FullArgs, &OutCode, &OutStdOut, &OutStdErr);
+	}
+
+	bool IsAllowedRelPath(const FString& Path)
+	{
+		if (Path.IsEmpty()) return false;
+		FString Norm = Path;
+		FPaths::NormalizeFilename(Norm);
+		Norm = Norm.Replace(TEXT("\\"), TEXT("/"));
+		if (Norm.Contains(TEXT("..")) || Norm.StartsWith(TEXT("/")))
+		{
+			return false;
+		}
+		if (Norm.StartsWith(TEXT("Intermediate/")) || Norm.StartsWith(TEXT("Binaries/")) ||
+			Norm.StartsWith(TEXT("Saved/")) || Norm.StartsWith(TEXT(".git/")))
+		{
+			return false;
+		}
+		return Norm.StartsWith(TEXT("Source/")) || Norm.StartsWith(TEXT("Config/")) ||
+			Norm.Contains(TEXT("/Source/"));
+	}
+
+	struct FCodeBuildState
+	{
+		FString BuildId;
+		FString Status = TEXT("none");
+		int32 ExitCode = -1;
+		FString LogPath;
+		FString Target;
+		double StartedAt = 0.0;
+		double CompletedAt = 0.0;
+	};
+	FCodeBuildState& LastBuild()
+	{
+		static FCodeBuildState S;
+		return S;
+	}
+
+	struct FDiagnostic
+	{
+		FString File;
+		int32 Line = 0;
+		int32 Column = 0;
+		FString Severity;
+		FString Message;
+	};
+
+	// Parse compiler diagnostics:
+	//   Clang:  path:line:col: error: message
+	//   MSVC:   path(line): error C1234: message
+	void ParseDiagnostics(const FString& Log, TArray<FDiagnostic>& Out, int32 MaxCount)
+	{
+		TArray<FString> Lines;
+		Log.ParseIntoArray(Lines, TEXT("\n"), true);
+		for (FString Line : Lines)
+		{
+			if (Out.Num() >= MaxCount) break;
+			Line.RemoveFromEnd(TEXT("\r"));
+			if (Line.Contains(TEXT("error:")))
+			{
+				// continue below
+			}
+			else if (Line.Contains(TEXT("warning:")))
+			{
+				// ignore warnings for the error list unless captured by caller
+			}
+			else
+			{
+				continue;
+			}
+
+			int32 ErrPos = Line.Find(TEXT("error:"));
+			int32 WarnPos = Line.Find(TEXT("warning:"));
+			FString Severity;
+			int32 Pos = INDEX_NONE;
+			if (ErrPos != INDEX_NONE && (WarnPos == INDEX_NONE || ErrPos < WarnPos))
+			{
+				Severity = TEXT("error");
+				Pos = ErrPos;
+			}
+			else if (WarnPos != INDEX_NONE)
+			{
+				Severity = TEXT("warning");
+				Pos = WarnPos;
+			}
+			if (Pos == INDEX_NONE) continue;
+
+			const FString Prefix = Line.Left(Pos).TrimStartAndEnd();
+			if (Prefix.StartsWith(TEXT("[")) || Prefix.StartsWith(TEXT("Running")) || Prefix.StartsWith(TEXT("In file")))
+			{
+				continue;
+			}
+
+			FDiagnostic D;
+			D.Severity = Severity;
+			D.Message = Line.Mid(Pos + Severity.Len() + 1).TrimStartAndEnd();
+
+			if (Prefix.Contains(TEXT("(")) && Prefix.Contains(TEXT(")")))
+			{
+				int32 LParen = Prefix.Find(TEXT("("), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+				int32 RParen = Prefix.Find(TEXT(")"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+				if (LParen != INDEX_NONE && RParen > LParen)
+				{
+					D.File = Prefix.Left(LParen).TrimStartAndEnd();
+					D.Line = FCString::Atoi(*Prefix.Mid(LParen + 1, RParen - LParen - 1));
+				}
+			}
+			else
+			{
+				TArray<FString> Parts;
+				Prefix.ParseIntoArray(Parts, TEXT(":"), false);
+				if (Parts.Num() >= 3)
+				{
+					D.Column = FCString::Atoi(*Parts.Last());
+					D.Line = FCString::Atoi(*Parts[Parts.Num() - 2]);
+					Parts.RemoveAt(Parts.Num() - 2, 2);
+					D.File = FString::Join(Parts, TEXT(":")).TrimStartAndEnd();
+				}
+				else
+				{
+					D.File = Prefix;
+				}
+			}
+			Out.Add(MoveTemp(D));
+		}
+	}
+
+	FString BuildEnvironmentScript()
+	{
+		// The editor's HOME is redirected to the toolchain work cache by
+		// tools/env.sh, so locate the work root from the project path instead:
+		// <work>/SparkMH/SparkMH.uproject -> <work>.
+		const FString ProjectDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+		FString Work = FPaths::ConvertRelativePathToFull(ProjectDir / TEXT(".."));
+		if (!IFileManager::Get().DirectoryExists(*(Work / TEXT("cache/linux-sdk"))))
+		{
+			// Fall back to the real user home layout.
+			const FString UserHome = FPlatformMisc::GetEnvironmentVariable(TEXT("UE_REAL_HOME"));
+			const FString Candidate = !UserHome.IsEmpty() ? UserHome / TEXT("ue-arm64-work") : FString();
+			if (!Candidate.IsEmpty() && IFileManager::Get().DirectoryExists(*(Candidate / TEXT("cache/linux-sdk"))))
+			{
+				Work = Candidate;
+			}
+			else
+			{
+				return FString();
+			}
+		}
+		const FString Cache = Work / TEXT("cache");
+		return FString::Printf(
+			TEXT("export LINUX_MULTIARCH_ROOT=\"%s/linux-sdk\" HOME=\"%s/home\" DOTNET_ROOT=\"%s/dotnet\" PATH=\"%s/dotnet:%s/clang/bin:$PATH\" UE_USE_SYSTEM_DOTNET=1 DOTNET_CLI_HOME=\"%s/dotnet-home\" NUGET_PACKAGES=\"%s/nuget\" UE_PYTHON_DIR=\"%s/third-party/python3\" UE_FBX_STUB_DIR=\"%s/fbx-stub\" XDG_CONFIG_HOME=\"%s/xdg-config\" XDG_DATA_HOME=\"%s/xdg-data\" XDG_CACHE_HOME=\"%s/xdg-cache\"; "),
+			*Cache, *Cache, *Work, *Work, *Cache, *Cache, *Cache, *Cache, *Cache, *Cache, *Cache, *Cache);
+	}
+}
+
+namespace McpCodeRevisionTools
+{
+	void RegisterAll();
+
+	void RegisterAll()
+	{
+		static bool bRegistered = false;
+		if (bRegistered)
+		{
+			return;
+		}
+		bRegistered = true;
+
+		auto Register = [](const TCHAR* Action, const TCHAR* Description, EMcpCallFlags Flags,
+			TFunction<void(FMcpSchemaBuilder&)> SchemaFn, FMcpJsonFn Fn)
+		{
+			FMcpSchemaBuilder B;
+			if (SchemaFn) SchemaFn(B);
+			TSharedPtr<FJsonObject> Schema = B.Build();
+			FMcpJsonFnRegistry::RegisterJsonFnTool(TEXT("manage_code"), Action, Description, Schema, Flags, MoveTemp(Fn));
+		};
+
+		// --- git read-only -----------------------------------------------------
+		Register(TEXT("status"), TEXT("git status (short) of the project working tree."),
+			EMcpCallFlags::None, nullptr,
+			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
+			{
+				FString Out, Err; int32 Code = -1;
+				RunGit(TEXT("status --short --branch"), Out, Err, Code);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetNumberField(TEXT("exitCode"), Code);
+				Data->SetStringField(TEXT("output"), Out);
+				if (!Err.IsEmpty()) Data->SetStringField(TEXT("stderr"), Err);
+				return FMcpResult::Ok(Data, TEXT("git status"));
+			});
+
+		Register(TEXT("diff"), TEXT("git diff of the working tree or index, optionally limited to an allowed path."),
+			EMcpCallFlags::None,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("path"), TEXT("Optional relative path under Source/, Config/, or Plugins/*/Source/."));
+				B.Bool(TEXT("staged"), TEXT("Show staged changes instead (git diff --cached)."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				FString Path; bool bStaged = false;
+				Args->TryGetStringField(TEXT("path"), Path);
+				Args->TryGetBoolField(TEXT("staged"), bStaged);
+				FString GitArgs = bStaged ? TEXT("diff --cached --stat") : TEXT("diff --stat");
+				if (!Path.IsEmpty())
+				{
+					if (!IsAllowedRelPath(Path))
+					{
+						return FMcpResult::Error(TEXT("PATH_NOT_ALLOWED"),
+							FString::Printf(TEXT("path '%s' is outside the allowed source/config allowlist"), *Path));
+					}
+					GitArgs += FString::Printf(TEXT(" -- \"%s\""), *Path);
+				}
+				FString Out, Err; int32 Code = -1;
+				RunGit(GitArgs, Out, Err, Code);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("stat"), Out);
+				return FMcpResult::Ok(Data, TEXT("git diff"));
+			});
+
+		Register(TEXT("log"), TEXT("Recent git commits (hash, date, subject)."),
+			EMcpCallFlags::None,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.Integer(TEXT("count"), TEXT("How many commits to list (default 10, max 50)."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				int32 Count = 10;
+				Args->TryGetNumberField(TEXT("count"), Count);
+				Count = FMath::Clamp(Count, 1, 50);
+				FString Out, Err; int32 Code = -1;
+				RunGit(FString::Printf(TEXT("log -n %d --pretty=format:\"%%h %%ad %%s\" --date=short"), Count), Out, Err, Code);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("log"), Out);
+				return FMcpResult::Ok(Data, TEXT("git log"));
+			});
+
+		// --- checkpoints (git refs) -------------------------------------------
+		Register(TEXT("checkpoint"), TEXT("Create a lightweight checkpoint ref (refs/possess/checkpoints/<label>) at HEAD."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("label"), TEXT("Checkpoint label (letters, digits, dash, underscore)."));
+				B.Required({TEXT("label")});
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				FString Label;
+				Args->TryGetStringField(TEXT("label"), Label);
+				if (Label.IsEmpty()) return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("label is required"));
+				for (TCHAR C : Label)
+				{
+					if (!FChar::IsAlnum(C) && C != '_' && C != '-')
+					{
+						return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("label may contain only letters, digits, '_' and '-'"));
+					}
+				}
+				const FString Ref = FString::Printf(TEXT("refs/possess/checkpoints/%s"), *Label);
+				FString Out, Err, HeadHash; int32 Code = -1;
+				RunGit(FString::Printf(TEXT("update-ref %s HEAD"), *Ref), Out, Err, Code);
+				if (Code != 0) return FMcpResult::Error(TEXT("GIT_FAILED"), Err);
+				RunGit(TEXT("rev-parse --short HEAD"), HeadHash, Err, Code);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("ref"), Ref);
+				Data->SetStringField(TEXT("commit"), HeadHash.TrimStartAndEnd());
+				return FMcpResult::Ok(Data, FString::Printf(TEXT("checkpoint '%s' created"), *Label));
+			});
+
+		Register(TEXT("restore"), TEXT("Restore working-tree files to a checkpoint ref (git restore --source)."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("label"), TEXT("Checkpoint label to restore from."));
+				B.String(TEXT("path"), TEXT("Optional allowed path to restore (default: all tracked changes)."));
+				B.Required({TEXT("label")});
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				FString Label, Path;
+				Args->TryGetStringField(TEXT("label"), Label);
+				Args->TryGetStringField(TEXT("path"), Path);
+				if (Label.IsEmpty()) return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("label is required"));
+				if (!Path.IsEmpty() && !IsAllowedRelPath(Path))
+				{
+					return FMcpResult::Error(TEXT("PATH_NOT_ALLOWED"), FString::Printf(TEXT("path '%s' is not allowed"), *Path));
+				}
+				const FString Ref = FString::Printf(TEXT("refs/possess/checkpoints/%s"), *Label);
+				FString Out, Err; int32 Code = -1;
+				const FString PathArg = Path.IsEmpty() ? TEXT(".") : FString::Printf(TEXT("\"%s\""), *Path);
+				RunGit(FString::Printf(TEXT("restore --source %s --worktree %s"), *Ref, *PathArg), Out, Err, Code);
+				if (Code != 0) return FMcpResult::Error(TEXT("GIT_FAILED"), Err.IsEmpty() ? Out : Err);
+				return FMcpResult::Ok(MakeShared<FJsonObject>(), TEXT("restored from checkpoint"));
+			});
+
+		Register(TEXT("export_patch"), TEXT("Write a unified diff of working-tree changes to Saved/McpPatches for external review."),
+			EMcpCallFlags::None,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.Bool(TEXT("staged"), TEXT("Export staged changes instead of the working tree."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				bool bStaged = false;
+				Args->TryGetBoolField(TEXT("staged"), bStaged);
+				FString Out, Err; int32 Code = -1;
+				RunGit(bStaged ? TEXT("diff --cached") : TEXT("diff"), Out, Err, Code);
+				const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("McpPatches"));
+				IFileManager::Get().MakeDirectory(*Dir, true);
+				const FString Path = Dir / FString::Printf(TEXT("possess_%s.patch"), *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+				FFileHelper::SaveStringToFile(Out, *Path);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("path"), Path);
+				Data->SetNumberField(TEXT("bytes"), Out.Len());
+				return FMcpResult::Ok(Data, TEXT("patch exported"));
+			});
+
+		Register(TEXT("apply_patch"), TEXT("Apply a unified diff patch via git apply --check then apply."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("path"), TEXT("Absolute path to the .patch file."));
+				B.Required({TEXT("path")});
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				FString Path;
+				Args->TryGetStringField(TEXT("path"), Path);
+				if (Path.IsEmpty() || !IFileManager::Get().FileExists(*Path))
+				{
+					return FMcpResult::Error(TEXT("FILE_NOT_FOUND"), FString::Printf(TEXT("patch not found: %s"), *Path));
+				}
+				FString Out, Err; int32 Code = -1;
+				RunGit(FString::Printf(TEXT("apply --check --whitespace=nowarn \"%s\""), *Path), Out, Err, Code);
+				if (Code != 0) return FMcpResult::Error(TEXT("PATCH_CHECK_FAILED"), Err.IsEmpty() ? Out : Err);
+				RunGit(FString::Printf(TEXT("apply --whitespace=nowarn \"%s\""), *Path), Out, Err, Code);
+				if (Code != 0) return FMcpResult::Error(TEXT("PATCH_APPLY_FAILED"), Err.IsEmpty() ? Out : Err);
+				return FMcpResult::Ok(MakeShared<FJsonObject>(), TEXT("patch applied"));
+			});
+
+		Register(TEXT("commit"), TEXT("Stage allowed paths and create a git commit."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("message"), TEXT("Commit message."));
+				B.String(TEXT("path"), TEXT("Optional allowed path to stage."));
+				B.Required({TEXT("message")});
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				FString Message, Path;
+				Args->TryGetStringField(TEXT("message"), Message);
+				Args->TryGetStringField(TEXT("path"), Path);
+				if (Message.IsEmpty()) return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("message is required"));
+				if (!Path.IsEmpty() && !IsAllowedRelPath(Path))
+				{
+					return FMcpResult::Error(TEXT("PATH_NOT_ALLOWED"), FString::Printf(TEXT("path '%s' is not allowed"), *Path));
+				}
+				FString Out, Err; int32 Code = -1;
+				if (Path.IsEmpty())
+				{
+					RunGit(TEXT("add -A -- Source Config"), Out, Err, Code);
+					RunGit(TEXT("add -A -- \"Plugins/*/Source\""), Out, Err, Code);
+				}
+				else
+				{
+					RunGit(FString::Printf(TEXT("add -A -- \"%s\""), *Path), Out, Err, Code);
+				}
+				const FString SafeMsg = Message.Replace(TEXT("\""), TEXT("'"));
+				RunGit(FString::Printf(TEXT("commit -m \"%s\""), *SafeMsg), Out, Err, Code);
+				if (Code != 0) return FMcpResult::Error(TEXT("GIT_FAILED"), Err.IsEmpty() ? Out : Err);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("output"), Out);
+				return FMcpResult::Ok(Data, TEXT("commit created"));
+			});
+
+		// --- UBT build + diagnostics ------------------------------------------
+		Register(TEXT("run_ubt"), TEXT("Run a UBT build (Linux ARM64 toolchain env injected) and parse diagnostics into file/line/column/severity/message."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("target"), TEXT("UBT target (default <Project>Editor)."));
+				B.String(TEXT("platform"), TEXT("Platform token (default Linux)."));
+				B.String(TEXT("configuration"), TEXT("Configuration (default Development)."));
+				B.Bool(TEXT("wait"), TEXT("Wait for the build to finish (default true)."));
+				B.Bool(TEXT("noUBA"), TEXT("Pass -NoUBA (default true)."));
+				B.Integer(TEXT("maxActions"), TEXT("MaxParallelActions (default 20)."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				FString Target, Platform, Configuration;
+				bool bWait = true, bNoUBA = true;
+				int32 MaxActions = 20;
+				Args->TryGetStringField(TEXT("target"), Target);
+				Args->TryGetStringField(TEXT("platform"), Platform);
+				Args->TryGetStringField(TEXT("configuration"), Configuration);
+				Args->TryGetBoolField(TEXT("wait"), bWait);
+				Args->TryGetBoolField(TEXT("noUBA"), bNoUBA);
+				Args->TryGetNumberField(TEXT("maxActions"), MaxActions);
+				if (Target.IsEmpty())
+				{
+					Target = FString::Printf(TEXT("%sEditor"), *FPaths::GetBaseFilename(FPaths::GetProjectFilePath()));
+				}
+				if (Platform.IsEmpty()) Platform = TEXT("Linux");
+				if (Configuration.IsEmpty()) Configuration = TEXT("Development");
+				MaxActions = FMath::Clamp(MaxActions, 1, 32);
+
+				const FString BuildSh = FPaths::Combine(FPaths::EngineDir(), TEXT("Build/BatchFiles/Linux/Build.sh"));
+				if (!IFileManager::Get().FileExists(*BuildSh))
+				{
+					return FMcpResult::Error(TEXT("UBT_NOT_FOUND"), FString::Printf(TEXT("UBT not found: %s"), *BuildSh));
+				}
+				const FString ProjectPath = FPaths::GetProjectFilePath();
+				const FString LogDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("McpBuilds"));
+				IFileManager::Get().MakeDirectory(*LogDir, true);
+				const FString BuildId = FString::Printf(TEXT("codebuild_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(10));
+				const FString LogPath = LogDir / FString::Printf(TEXT("%s.log"), *BuildId);
+
+				const FString Params = FString::Printf(
+					TEXT("-Target=\"%s %s %s\" -Project=\"%s\" %s -MaxParallelActions=%d -WaitMutex"),
+					*Target, *Platform, *Configuration, *ProjectPath,
+					bNoUBA ? TEXT("-NoUBA") : TEXT(""), MaxActions);
+
+				{
+					FScopeLock Lock(&CodeMutex());
+					FCodeBuildState& B = LastBuild();
+					B = FCodeBuildState();
+					B.BuildId = BuildId;
+					B.Status = TEXT("running");
+					B.LogPath = LogPath;
+					B.Target = Target + TEXT(" ") + Platform + TEXT(" ") + Configuration;
+					B.StartedAt = FPlatformTime::Seconds();
+				}
+
+				// Write the command to a script file: passing nested quotes through
+				// CreateProc's argument splitting is fragile.
+				const FString EnvPrefix = BuildEnvironmentScript();
+				const FString ScriptPath = LogPath + TEXT(".sh");
+				const FString Script = FString::Printf(
+					TEXT("#!/bin/bash\n%s\"%s\" %s > \"%s\" 2>&1\necho $? > \"%s.rc\"\n"),
+					*EnvPrefix, *BuildSh, *Params, *LogPath, *LogPath);
+				FFileHelper::SaveStringToFile(Script, *ScriptPath);
+
+				uint32 Pid = 0;
+				FProcHandle Proc = FPlatformProcess::CreateProc(
+					TEXT("/bin/bash"), *ScriptPath,
+					true, false, false, &Pid, 0, nullptr, nullptr);
+
+				bool bFinished = false;
+				int32 ExitCode = -1;
+				const double StartWait = FPlatformTime::Seconds();
+				while (Proc.IsValid() && FPlatformTime::Seconds() - StartWait < 600.0)
+				{
+					if (!FPlatformProcess::IsProcRunning(Proc))
+					{
+						FPlatformProcess::GetProcReturnCode(Proc, &ExitCode);
+						bFinished = true;
+						break;
+					}
+					FPlatformProcess::Sleep(0.25f);
+				}
+				if (Proc.IsValid())
+				{
+					FPlatformProcess::CloseProc(Proc);
+				}
+				if (bFinished)
+				{
+					// Read the real shell exit code from the rc file (CreateProc's
+					// return code reflects bash, which exits 0 regardless).
+					FString RcText;
+					if (FFileHelper::LoadFileToString(RcText, *(LogPath + TEXT(".rc"))))
+					{
+						ExitCode = FCString::Atoi(*RcText.TrimStartAndEnd());
+					}
+				}
+
+				{
+					FScopeLock Lock(&CodeMutex());
+					FCodeBuildState& B = LastBuild();
+					B.ExitCode = ExitCode;
+					B.Status = (!bFinished) ? TEXT("timeout") : (ExitCode == 0 ? TEXT("succeeded") : TEXT("failed"));
+					B.CompletedAt = FPlatformTime::Seconds();
+				}
+
+				FString LogText;
+				FFileHelper::LoadFileToString(LogText, *LogPath);
+				TArray<FDiagnostic> Diags;
+				ParseDiagnostics(LogText, Diags, 100);
+				int32 Errors = 0, Warnings = 0;
+				for (const FDiagnostic& D : Diags)
+				{
+					if (D.Severity == TEXT("error")) ++Errors; else ++Warnings;
+				}
+
+				auto Data = MakeShared<FJsonObject>();
+				{
+					FScopeLock Lock(&CodeMutex());
+					const FCodeBuildState& B = LastBuild();
+					Data->SetStringField(TEXT("buildId"), B.BuildId);
+					Data->SetStringField(TEXT("status"), B.Status);
+					Data->SetNumberField(TEXT("exitCode"), B.ExitCode);
+					Data->SetStringField(TEXT("logPath"), B.LogPath);
+				}
+				Data->SetNumberField(TEXT("errorCount"), Errors);
+				Data->SetNumberField(TEXT("warningCount"), Warnings);
+				TArray<TSharedPtr<FJsonValue>> Arr;
+				for (const FDiagnostic& D : Diags)
+				{
+					auto O = MakeShared<FJsonObject>();
+					O->SetStringField(TEXT("file"), D.File);
+					O->SetNumberField(TEXT("line"), D.Line);
+					O->SetNumberField(TEXT("column"), D.Column);
+					O->SetStringField(TEXT("severity"), D.Severity);
+					O->SetStringField(TEXT("message"), D.Message);
+					Arr.Add(MakeShared<FJsonValueObject>(O));
+				}
+				Data->SetArrayField(TEXT("diagnostics"), Arr);
+
+				if (Errors > 0 || (!bFinished) || ExitCode != 0)
+				{
+					const FString StatusStr = Data->GetStringField(TEXT("status"));
+					FMcpResult R = FMcpResult::Error(TEXT("BUILD_FAILED"),
+						FString::Printf(TEXT("UBT build %s (exit %d, %d errors)"),
+							*StatusStr, ExitCode, Errors));
+					R.Data = Data;
+					return R;
+				}
+				return FMcpResult::Ok(Data, FString::Printf(TEXT("UBT build succeeded (%d warnings)"), Warnings));
+			});
+
+		Register(TEXT("get_build_status"), TEXT("Status of the last manage_code.run_ubt build (status, exitCode, logPath)."),
+			EMcpCallFlags::None, nullptr,
+			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
+			{
+				FScopeLock Lock(&CodeMutex());
+				const FCodeBuildState& B = LastBuild();
+				auto Data = MakeShared<FJsonObject>();
+				if (B.BuildId.IsEmpty())
+				{
+					Data->SetStringField(TEXT("status"), TEXT("no_builds"));
+					return FMcpResult::Ok(Data, TEXT("No manage_code build has been started"));
+				}
+				Data->SetStringField(TEXT("buildId"), B.BuildId);
+				Data->SetStringField(TEXT("status"), B.Status);
+				Data->SetNumberField(TEXT("exitCode"), B.ExitCode);
+				Data->SetStringField(TEXT("logPath"), B.LogPath);
+				Data->SetStringField(TEXT("target"), B.Target);
+				return FMcpResult::Ok(Data, TEXT("build status"));
+			});
+
+		Register(TEXT("editor_restart"), TEXT("Restart the running Unreal editor (Linux replacement for Live Coding): the editor exits and a detached launcher waits then relaunches it."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.Bool(TEXT("save"), TEXT("Save dirty packages first (default true)."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+				// Spawn a detached shell that waits for THIS editor pid to exit,
+				// then relaunches it through the engine command line (same flags).
+				const FString EditorExe = FPaths::ConvertRelativePathToFull(FPaths::EngineDir() / TEXT("Binaries/Linux/UnrealEditor"));
+				const FString ProjectPath = FPaths::GetProjectFilePath();
+				const uint32 Pid = FPlatformProcess::GetCurrentProcessId();
+				const FString RelaunchCmd = FString::Printf(
+					TEXT("(while kill -0 %u 2>/dev/null; do sleep 1; done; nohup \"%s\" \"%s\" -vulkan -RenderOffscreen -unattended -nosplash -NoLoadingScreen > /tmp/ue_restart.log 2>&1 &) >/dev/null 2>&1 &"),
+					Pid, *EditorExe, *ProjectPath);
+				uint32 ChildPid = 0;
+				FPlatformProcess::CreateProc(TEXT("/bin/bash"), *FString::Printf(TEXT("-c \"%s\""), *RelaunchCmd),
+					true, false, false, &ChildPid, 0, nullptr, nullptr);
+				// Request exit after the response is captured (deferred).
+				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Pid](float) -> bool
+				{
+					FPlatformMisc::RequestExit(false);
+					return false;
+				}), 2.0f);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetNumberField(TEXT("pid"), Pid);
+				Data->SetBoolField(TEXT("relaunchScheduled"), true);
+				Data->SetStringField(TEXT("reason"), TEXT("editor exit + relaunch scheduled in 2s"));
+				return FMcpResult::Ok(Data, TEXT("editor restart scheduled"));
+			});
+
+		Register(TEXT("wait_editor_ready"), TEXT("Confirm the MCP endpoint is reachable (returns immediately when called through the editor)."),
+			EMcpCallFlags::None, nullptr,
+			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
+			{
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetBoolField(TEXT("ready"), true);
+				return FMcpResult::Ok(Data, TEXT("Editor MCP endpoint is ready"));
+			});
+	}
+}

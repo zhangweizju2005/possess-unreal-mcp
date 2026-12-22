@@ -22,6 +22,8 @@ class MCPAUTOMATIONBRIDGE_API FMcpCall_JsonFn : public FMcpCall
 public:
 	FMcpCall_JsonFn(FString InTool, FString InAction, FString InDescription,
 		TSharedPtr<FJsonObject> InSchema, EMcpCallFlags InFlags, FMcpJsonFn InFn);
+	FMcpCall_JsonFn(FString InTool, FString InAction, FString InDescription,
+		TSharedPtr<FJsonObject> InSchema, EMcpCallFlags InFlags, FMcpJsonFnContext InCtxFn);
 
 	virtual const FMcpCallDecl& GetDecl() const override { return Decl; }
 	virtual void AppendSchema(FMcpSchemaBuilder& Builder) const override;
@@ -37,6 +39,7 @@ private:
 	TSharedPtr<FJsonObject> Schema;
 	EMcpCallFlags Flags;
 	FMcpJsonFn Fn;
+	FMcpJsonFnContext CtxFn;
 	TSharedPtr<FJsonObject> SchemaFragment;
 	FMcpCallDecl Decl;
 };
@@ -56,4 +59,10 @@ public:
 	static void RegisterJsonFnTool(const FString& Tool, const FString& Action,
 		const FString& Description, const TSharedPtr<FJsonObject>& Schema,
 		EMcpCallFlags Flags, FMcpJsonFn Fn);
+
+	/** Context-aware variant: fn receives the subsystem + RequestId (for
+	 *  delegating to existing handlers such as run_ubt). */
+	static void RegisterJsonFnToolCtx(const FString& Tool, const FString& Action,
+		const FString& Description, const TSharedPtr<FJsonObject>& Schema,
+		EMcpCallFlags Flags, FMcpJsonFnContext CtxFn);
 };
