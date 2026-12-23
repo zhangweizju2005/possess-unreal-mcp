@@ -24,6 +24,12 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "Misc/Guid.h"
+#include "Misc/CommandLine.h"
+#include "Misc/App.h"
+#if WITH_EDITOR
+#include "Editor.h"
+#include "FileHelpers.h"
+#endif
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 
@@ -600,35 +606,101 @@ namespace McpCodeRevisionTools
 				return FMcpResult::Ok(Data, TEXT("build status"));
 			});
 
-		Register(TEXT("editor_restart"), TEXT("Restart the running Unreal editor (Linux replacement for Live Coding): the editor exits and a detached launcher waits then relaunches it."),
+		Register(TEXT("editor_restart"), TEXT("Restart the running Unreal editor (Linux replacement for Live Coding): save dirty packages, schedule a clean exit, and a detached watcher waits for THIS pid to exit then relaunches the editor with the same command line (or explicit flags for -nullrhi/commandlet runs)."),
 			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
 			[](FMcpSchemaBuilder& B)
 			{
 				B.Bool(TEXT("save"), TEXT("Save dirty packages first (default true)."));
+				B.Bool(TEXT("wait"), TEXT("Relaunch mode: reuse the current process command line when it contains -RenderOffscreen/-nullrhi; otherwise use -vulkan -RenderOffscreen -unattended (default true)."));
 			},
 			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
 			{
-				// Spawn a detached shell that waits for THIS editor pid to exit,
-				// then relaunches it through the engine command line (same flags).
 				const FString EditorExe = FPaths::ConvertRelativePathToFull(FPaths::EngineDir() / TEXT("Binaries/Linux/UnrealEditor"));
 				const FString ProjectPath = FPaths::GetProjectFilePath();
 				const uint32 Pid = FPlatformProcess::GetCurrentProcessId();
-				const FString RelaunchCmd = FString::Printf(
-					TEXT("(while kill -0 %u 2>/dev/null; do sleep 1; done; nohup \"%s\" \"%s\" -vulkan -RenderOffscreen -unattended -nosplash -NoLoadingScreen > /tmp/ue_restart.log 2>&1 &) >/dev/null 2>&1 &"),
-					Pid, *EditorExe, *ProjectPath);
+
+				bool bSave = true;
+				Args->TryGetBoolField(TEXT("save"), bSave);
+				bool bSaved = false;
+				FString SaveMessage;
+#if WITH_EDITOR
+				if (bSave && GIsEditor)
+				{
+					// Prompt-free save of dirty map/content packages before exit.
+					bSaved = FEditorFileUtils::SaveDirtyPackages(
+						/*bPromptUserToSave=*/false, /*bSaveMapPackages=*/true,
+						/*bSaveContentPackages=*/true, /*bFastSave=*/false,
+						/*bNotifyNoPackagesSaved=*/false, /*bCanBeDeclined=*/false);
+					SaveMessage = bSaved ? TEXT("dirty packages saved") : TEXT("SaveDirtyPackages failed (continuing)");
+				}
+#endif
+
+				// Relaunch arguments: reuse the editor's own flags when it was
+				// started headless/offscreen (so a -nullrhi test editor comes back
+				// the same way); otherwise prefer the interactive offscreen launch
+				// used by tools/editor.sh.
+				FString RelaunchArgs;
+				{
+					const FString CmdLine = FCommandLine::Get();
+					bool bNullRhi = CmdLine.Contains(TEXT("-nullrhi"));
+					bool bRenderOffscreen = CmdLine.Contains(TEXT("-RenderOffscreen"));
+					if (bNullRhi)
+					{
+						RelaunchArgs = FString::Printf(TEXT("\"%s\" -nullrhi -unattended -nosplash -NoLoadingScreen"), *ProjectPath);
+					}
+					else if (bRenderOffscreen || CmdLine.Contains(TEXT("-vulkan")))
+					{
+						RelaunchArgs = FString::Printf(TEXT("\"%s\" -vulkan -RenderOffscreen -unattended -nosplash -NoLoadingScreen"), *ProjectPath);
+					}
+					else
+					{
+						RelaunchArgs = FString::Printf(TEXT("\"%s\" -vulkan -RenderOffscreen -unattended -nosplash -NoLoadingScreen"), *ProjectPath);
+					}
+				}
+
+				// Detached watcher: waits for THIS pid then relaunches. Uses setsid so
+				// it survives the editor's own process-group teardown, and writes its
+				// log + pid to Saved/McpRestart so the E2E can be inspected.
+				const FString RestartDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("McpRestart"));
+				IFileManager::Get().MakeDirectory(*RestartDir, true);
+				const FString RestartLog = RestartDir / TEXT("relaunch.log");
+				const FString WatcherScript = RestartDir / TEXT("relaunch.sh");
+				const FString ScriptBody = FString::Printf(
+					TEXT("#!/bin/bash\n")
+					TEXT("# manage_code.editor_restart watcher (pid %u)\n")
+					TEXT("echo \"watcher started $(date -Is) waiting for %u\" >> \"%s\"\n")
+					TEXT("while kill -0 %u 2>/dev/null; do sleep 1; done\n")
+					TEXT("echo \"editor %u exited $(date -Is), relaunching\" >> \"%s\"\n")
+					TEXT("nohup \"%s\" %s >> \"%s\" 2>&1 &\n")
+					TEXT("echo $! > \"%s/relaunch.pid\"\n")
+					TEXT("echo \"relaunch pid $(cat \"%s/relaunch.pid\") $(date -Is)\" >> \"%s\"\n"),
+					Pid, Pid, *RestartLog, Pid, Pid, *RestartLog, *EditorExe, *RelaunchArgs,
+					*RestartLog, *RestartDir, *RestartDir, *RestartLog);
+				FFileHelper::SaveStringToFile(ScriptBody, *WatcherScript);
 				uint32 ChildPid = 0;
-				FPlatformProcess::CreateProc(TEXT("/bin/bash"), *FString::Printf(TEXT("-c \"%s\""), *RelaunchCmd),
+				FPlatformProcess::CreateProc(TEXT("/bin/bash"),
+					*FString::Printf(TEXT("\"%s\""), *WatcherScript),
 					true, false, false, &ChildPid, 0, nullptr, nullptr);
-				// Request exit after the response is captured (deferred).
+
+				// Schedule the actual exit after the response has been captured and
+				// sent (2s gives the transport thread time to write + close).
 				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Pid](float) -> bool
 				{
+					UE_LOG(LogTemp, Log, TEXT("manage_code.editor_restart: exiting editor pid %u now"), Pid);
 					FPlatformMisc::RequestExit(false);
 					return false;
 				}), 2.0f);
+
 				auto Data = MakeShared<FJsonObject>();
 				Data->SetNumberField(TEXT("pid"), Pid);
-				Data->SetBoolField(TEXT("relaunchScheduled"), true);
-				Data->SetStringField(TEXT("reason"), TEXT("editor exit + relaunch scheduled in 2s"));
+				Data->SetBoolField(TEXT("saveRequested"), bSave);
+				Data->SetBoolField(TEXT("saved"), bSaved);
+				if (!SaveMessage.IsEmpty()) Data->SetStringField(TEXT("saveMessage"), SaveMessage);
+				Data->SetStringField(TEXT("relaunchArgs"), RelaunchArgs);
+				Data->SetStringField(TEXT("watcherScript"), WatcherScript);
+				Data->SetStringField(TEXT("watcherLog"), RestartLog);
+				Data->SetNumberField(TEXT("watcherPid"), ChildPid);
+				Data->SetStringField(TEXT("reason"), TEXT("editor exits in 2s; watcher relaunches after exit"));
 				return FMcpResult::Ok(Data, TEXT("editor restart scheduled"));
 			});
 

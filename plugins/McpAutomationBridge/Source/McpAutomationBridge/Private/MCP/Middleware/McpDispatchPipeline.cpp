@@ -2,6 +2,8 @@
 
 #include "MCP/Middleware/McpDispatchPipeline.h"
 #include "MCP/Middleware/McpActivityLog.h"
+#include "MCP/Middleware/McpPreconditionStage.h"
+#include "MCP/Middleware/McpReadbackStage.h"
 #include "MCP/McpCallRegistry.h"
 #include "MCP/McpToolCatalog.h"
 #include "MCP/McpToolPolicy.h"
@@ -14,6 +16,16 @@
 #include "Misc/ScopeLock.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMcpDispatch, Log, All);
+
+namespace
+{
+	thread_local FMcpCallContext* GActiveMcpCallContext = nullptr;
+}
+
+FMcpCallContext* FMcpDispatchPipeline::GetActiveContext()
+{
+	return GActiveMcpCallContext;
+}
 
 FMcpDispatchPipeline& FMcpDispatchPipeline::Get()
 {
@@ -89,6 +101,20 @@ bool FMcpDispatchPipeline::Run(FMcpCallContext& Ctx, const FMcpExecutorFn& Execu
 
 	const double StartSeconds = FPlatformTime::Seconds();
 
+	struct FActiveContextScope
+	{
+		FMcpCallContext* Previous = nullptr;
+		explicit FActiveContextScope(FMcpCallContext* Ctx)
+		{
+			Previous = GActiveMcpCallContext;
+			GActiveMcpCallContext = Ctx;
+		}
+		~FActiveContextScope()
+		{
+			GActiveMcpCallContext = Previous;
+		}
+	} ActiveScope(&Ctx);
+
 	// Pre stages (Order < Execute).
 	for (const FStageEntry& Stage : LocalStages)
 	{
@@ -103,12 +129,13 @@ bool FMcpDispatchPipeline::Run(FMcpCallContext& Ctx, const FMcpExecutorFn& Execu
 		}
 	}
 
-	// Before hooks (e.g. transaction begin).
+	// Before hooks (e.g. readback snapshot, transaction begin) — all hooks, in
+	// ascending Order, act as wrappers around the executor.
 	if (!Ctx.bAborted)
 	{
 		for (const FHookEntry& Hook : LocalHooks)
 		{
-			if (Hook.Order < StageExecute && Hook.Hooks.Before && !Hook.Hooks.Before(Ctx))
+			if (Hook.Hooks.Before && !Hook.Hooks.Before(Ctx))
 			{
 				Ctx.bAborted = true;
 				break;
@@ -127,12 +154,13 @@ bool FMcpDispatchPipeline::Run(FMcpCallContext& Ctx, const FMcpExecutorFn& Execu
 		}
 	}
 
-	// After hooks (transaction commit/cancel) + post stages.
-	for (const FHookEntry& Hook : LocalHooks)
+	// After hooks (transaction commit/cancel, readback verify) in reverse order,
+	// then post stages.
+	for (int32 HookIdx = LocalHooks.Num() - 1; HookIdx >= 0; --HookIdx)
 	{
-		if (Hook.Order >= StageExecute && Hook.Hooks.After)
+		if (LocalHooks[HookIdx].Hooks.After)
 		{
-			Hook.Hooks.After(Ctx);
+			LocalHooks[HookIdx].Hooks.After(Ctx);
 		}
 	}
 	for (const FStageEntry& Stage : LocalStages)
@@ -238,6 +266,39 @@ void FMcpDispatchPipeline::EnsureBuiltinStages()
 		{
 			return true;
 		}
+		// Code-execution actions (execute_python): during PIE refuse mutations
+		// that would change compiled classes or save — same guard UEAgent applies
+		// to Python scripts (a script that compiles/saves under PIE leaves PIE
+		// with a stale world). force:true still wins above.
+		if (Decl->bCodeExec)
+		{
+			FString Code;
+			if (Ctx.Payload.IsValid())
+			{
+				Ctx.Payload->TryGetStringField(TEXT("code"), Code);
+				if (Code.IsEmpty()) Ctx.Payload->TryGetStringField(TEXT("file"), Code);
+			}
+			const FString LowerCode = Code.ToLower();
+			bool bPieUnsafe = false;
+			for (const TCHAR* Token : {TEXT("compile_blueprint"), TEXT("save_loaded_asset"), TEXT("save_packages"),
+				TEXT("save_current_level"), TEXT("save_map"), TEXT("save_asset"), TEXT("recompile")})
+			{
+				if (LowerCode.Contains(Token)) { bPieUnsafe = true; break; }
+			}
+			if (bPieUnsafe)
+			{
+				Ctx.ErrorCode = TEXT("PIE_SAFETY");
+				Ctx.Message = FString::Printf(
+					TEXT("%s.%s runs code that compiles/saves assets while PIE is active. Stop PIE first, or pass force:true to bypass (compiling under PIE leaves the play world stale)."),
+					*Ctx.Tool, *Ctx.Action);
+				if (Ctx.Subsystem)
+				{
+					Ctx.Subsystem->SendAutomationError(Ctx.ResponseHandle, Ctx.RequestId, Ctx.Message, TEXT("PIE_SAFETY"));
+				}
+				return false;
+			}
+			return true;
+		}
 		const FString ActionLower = Ctx.Action.ToLower();
 		static const TArray<FString> PieBlocked = {
 			TEXT("compile"), TEXT("save"), TEXT("create_blueprint"), TEXT("recompile"),
@@ -294,6 +355,7 @@ void FMcpDispatchPipeline::EnsureBuiltinStages()
 				return true;
 			}
 			Ctx.TransactionIndex = GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Possess: %s.%s"), *Ctx.Tool, *Ctx.Action)));
+			Ctx.bTransactionOpened = true;
 			return true;
 #else
 			return true;
@@ -311,6 +373,7 @@ void FMcpDispatchPipeline::EnsureBuiltinStages()
 				else
 				{
 					GEditor->EndTransaction();
+					Ctx.bTransactionEnded = true;
 				}
 				Ctx.TransactionIndex = -1;
 			}
@@ -318,6 +381,14 @@ void FMcpDispatchPipeline::EnsureBuiltinStages()
 			return true;
 		}
 	});
+
+	// Precondition stage (WS-5a): constraint-derived checks (intRange,
+	// nameLike, vectorShape, double-slash content paths, null rules).
+	McpPreconditionStage::Register();
+
+	// Readback stage (WS-5b): before-snapshot hook + post-execute verification,
+	// plus the built-in spec registry.
+	McpReadbackStage::Register();
 
 	// StageActivity is recorded by Run() itself after execution.
 }

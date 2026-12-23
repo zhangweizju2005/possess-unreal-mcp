@@ -40,6 +40,23 @@ Measured on DGX Spark (GB10, aarch64, Ubuntu 24.04.5, UE 5.8.4 dgx-spark-arm64).
   `run_ubt` (incremental "Target is up to date", exit 0) against a temp git
   repo / SparkMH — PASS
 
+## WS-5 middleware + restart + GUI verification (2026-12-23)
+
+- Preconditions live: intRange (`run_tests.maxTests=9999`), double-slash
+  (`/Game//Bad`), nameLike (1000 chars), null required (`actorName: null`) all
+  refused with `PRECONDITION_FAILED` + structured reason.
+- Readback live: `set_cvar`, `spawn`, `set_transform`, `set_visibility`
+  return `readback: {checked: true, ok: true}`.
+- Code-exec: default `execute_python` runs; `MCP_ALLOW_CODE_EXEC=0` refuses
+  with `POLICY_REFUSED` / `policyVerdict: code_execution_disabled`.
+- `manage_code.editor_restart` E2E: old pid 265820 exited ~6s after call,
+  watcher relaunched pid 266372, MCP on 3123 back ~20s after exit, smoke_http
+  PASS (22 tools + inspect.runtime_report).
+- GUI-mode screenshot (DISPLAY=:0, `tools/editor.sh gui`): 1854x1048 PNG
+  1,507,727 bytes, `meanLuminance=97.9`, meanR/G/B 100.0/97.4/96.7,
+  histogram spread across all 16 buckets; `test_runtime_tools.py
+  --expect-nonblack` PASS.
+
 ## Incremental build times
 
 - plugin-only UBT incremental build after a small source edit: ~12 s

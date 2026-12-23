@@ -83,7 +83,8 @@ static void S_RunTests(FMcpSchemaBuilder& B)
 	B.String(TEXT("suite"), TEXT("run_tests: \"ui-nav\" runs the checked-in CommonUI focus/nav spec suite (tests/ui-nav) via the external pwsh runner, fire-and-poll like run_ubt; omit for engine automation tests. Needs pwsh on PATH and an idle editor."))
 	 .String(TEXT("spec"), TEXT("run_tests suite:\"ui-nav\": single spec to run, by name or filename (e.g. \"pause_menu\"); omit to run every spec in tests/ui-nav."))
 	 .String(TEXT("filter"), TEXT("Substring filter over automation test display name / full path / test name (run_tests, list_tests)."))
-	 .Integer(TEXT("maxTests"), TEXT("Max tests to queue for run_tests (1-500, default 50)."));
+	 .Integer(TEXT("maxTests"), TEXT("Max tests to queue for run_tests (1-500, default 50)."))
+	 .IntRange(1, 500);
 }
 
 static void S_GetTestResults(FMcpSchemaBuilder& B)
@@ -133,6 +134,7 @@ static void S_SetProjectSetting(FMcpSchemaBuilder& B)
 static void S_GetLog(FMcpSchemaBuilder& B)
 {
 	B.Integer(TEXT("count"), TEXT("get_log/tail_log: max lines to return (default 100, max 2000)."))
+	 .IntRange(1, 2000)
 	 .Integer(TEXT("sinceSeq"), TEXT("get_log/tail_log: return only lines with seq > this (incremental polling; response carries nextSeq + dropped)."))
 	 .String(TEXT("verbosity"), TEXT("get_log/tail_log: minimum severity to include — Fatal|Error|Warning|Display|Log|Verbose|VeryVerbose (default Verbose = all)."))
 	 .String(TEXT("category"), TEXT("get_log/tail_log: case-insensitive substring filter on the log category name (e.g. 'LogTemp'); spawn_category: alias of categoryName, read when categoryName is absent; get_project_settings: accepted but ignored."))
@@ -142,6 +144,7 @@ static void S_GetLog(FMcpSchemaBuilder& B)
 static void S_TailLog(FMcpSchemaBuilder& B)
 {
 	B.Integer(TEXT("count"), TEXT("get_log/tail_log: max lines to return (default 100, max 2000)."))
+	 .IntRange(1, 2000)
 	 .Integer(TEXT("sinceSeq"), TEXT("get_log/tail_log: return only lines with seq > this (incremental polling; response carries nextSeq + dropped)."))
 	 .String(TEXT("verbosity"), TEXT("get_log/tail_log: minimum severity to include — Fatal|Error|Warning|Display|Log|Verbose|VeryVerbose (default Verbose = all)."))
 	 .String(TEXT("category"), TEXT("get_log/tail_log: case-insensitive substring filter on the log category name (e.g. 'LogTemp'); spawn_category: alias of categoryName, read when categoryName is absent; get_project_settings: accepted but ignored."))
@@ -168,7 +171,8 @@ static void S_ShowFps(FMcpSchemaBuilder& B)
 
 static void S_SetScalability(FMcpSchemaBuilder& B)
 {
-	B.Integer(TEXT("level"), TEXT("set_scalability: overall quality level 0=Low|1=Medium|2=High|3=Epic|4=Cinematic (default 3)."));
+	B.Integer(TEXT("level"), TEXT("set_scalability: overall quality level 0=Low|1=Medium|2=High|3=Epic|4=Cinematic (default 3)."))
+	 .IntRange(0, 4);
 }
 
 static void S_SetResolutionScale(FMcpSchemaBuilder& B)
@@ -314,7 +318,7 @@ MCP_SC_CALL(GetBuildStatus, "get_build_status", McpHandlers::SystemControl::Hand
 MCP_SC_CALL(ListTests, "list_tests", McpHandlers::SystemControl::HandleSysListTests, EMcpCallFlags::RequiresEditor)
 MCP_SC_CALL(RunTests, "run_tests", McpHandlers::SystemControl::HandleSysRunTests, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
 MCP_SC_CALL(GetTestResults, "get_test_results", McpHandlers::SystemControl::HandleSysGetTestResults, EMcpCallFlags::RequiresEditor)
-MCP_SC_CALL(ExecutePython, "execute_python", McpHandlers::SystemControl::HandleSysExecutePython, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
+MCP_SC_CALL(ExecutePython, "execute_python", McpHandlers::SystemControl::HandleSysExecutePython, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating | EMcpCallFlags::CodeExec)
 MCP_SC_CALL(StartSession, "start_session", McpHandlers::SystemControl::HandleSysStartSession, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
 
 // Console delegations (McpAutomationBridge_SystemControlHandlers.cpp →

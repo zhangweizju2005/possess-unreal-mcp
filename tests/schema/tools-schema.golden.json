@@ -1804,7 +1804,8 @@
               "type": "number"
             }
           },
-          "type": "object"
+          "type": "object",
+          "x-mcp-vectorShape": "vector"
         },
         "matchType": {
           "description": "find_by_tag: match mode, 'exact' (default) or 'contains'.",
@@ -1866,7 +1867,8 @@
               "type": "number"
             }
           },
-          "type": "object"
+          "type": "object",
+          "x-mcp-vectorShape": "rotator"
         },
         "scale": {
           "description": "3D scale (x, y, z).",
@@ -1881,7 +1883,8 @@
               "type": "number"
             }
           },
-          "type": "object"
+          "type": "object",
+          "x-mcp-vectorShape": "vector"
         },
         "snapshotName": {
           "description": "create_snapshot: name for the actor's saved transform snapshot (keyed per actor for later restore).",
@@ -10246,7 +10249,11 @@
         },
         "count": {
           "description": "get_log/tail_log: max lines to return (default 100, max 2000).",
-          "type": "integer"
+          "type": "integer",
+          "x-mcp-intRange": [
+            1,
+            2000
+          ]
         },
         "detailed": {
           "description": "generate_memory_report: emit the full/verbose report (memreport -full) instead of the summary.",
@@ -10290,7 +10297,11 @@
         },
         "level": {
           "description": "set_scalability: overall quality level 0=Low|1=Medium|2=High|3=Epic|4=Cinematic (default 3).",
-          "type": "integer"
+          "type": "integer",
+          "x-mcp-intRange": [
+            0,
+            4
+          ]
         },
         "loadingRange": {
           "description": "configure_world_partition: wp.Runtime.RuntimeStreamingRange.",
@@ -10306,7 +10317,11 @@
         },
         "maxTests": {
           "description": "Max tests to queue for run_tests (1-500, default 50).",
-          "type": "integer"
+          "type": "integer",
+          "x-mcp-intRange": [
+            1,
+            500
+          ]
         },
         "minScreenRadius": {
           "description": "configure_occlusion_culling: r.OcclusionCullMinScreenRadius.",

@@ -37,6 +37,7 @@ ONLINE = [
     "tests/schema/schema_snapshot_test.py",
     "tests/mcp/smoke_http.py",
     "tests/mcp/test_protocol.py",
+    "tests/mcp/test_ws5_middleware.py",
     "tests/runtime/test_runtime_tools.py",
 ]
 

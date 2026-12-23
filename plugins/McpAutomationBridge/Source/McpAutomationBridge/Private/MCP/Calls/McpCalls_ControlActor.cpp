@@ -30,9 +30,12 @@ namespace McpCalls::ControlActor
 static void S_Spawn(FMcpSchemaBuilder& B)
 {
 	B.String(TEXT("classPath"), TEXT("Asset path (e.g., /Game/Path/Asset)."))
+	 .NameLike()
 	 .String(TEXT("className"), TEXT("Actor class name."))
 	 .String(TEXT("actorName"), TEXT("Name of the actor."))
+	 .NameLike()
 	 .String(TEXT("name"), TEXT("find_by_name query; alias of actorName for spawn actions."))
+	 .NameLike()
 	 .Object(TEXT("location"), TEXT("3D location (x, y, z)."),
 		[](FMcpSchemaBuilder& S) { S.Number(TEXT("x")).Number(TEXT("y")).Number(TEXT("z")).Required({TEXT("x"), TEXT("y"), TEXT("z")}); })
 	 .Object(TEXT("rotation"), TEXT("3D rotation (pitch, yaw, roll)."),
@@ -88,12 +91,16 @@ static void S_ApplyForce(FMcpSchemaBuilder& B)
 static void S_SetTransform(FMcpSchemaBuilder& B)
 {
 	B.String(TEXT("actorName"), TEXT("Name of the actor."))
+	 .NameLike()
 	 .Object(TEXT("location"), TEXT("3D location (x, y, z)."),
 		[](FMcpSchemaBuilder& S) { S.Number(TEXT("x")).Number(TEXT("y")).Number(TEXT("z")); })
+	 .VectorShape(EMcpVectorShape::Vector)
 	 .Object(TEXT("rotation"), TEXT("3D rotation (pitch, yaw, roll)."),
 		[](FMcpSchemaBuilder& S) { S.Number(TEXT("pitch")).Number(TEXT("yaw")).Number(TEXT("roll")); })
+	 .VectorShape(EMcpVectorShape::Rotator)
 	 .Object(TEXT("scale"), TEXT("3D scale (x, y, z)."),
 		[](FMcpSchemaBuilder& S) { S.Number(TEXT("x")).Number(TEXT("y")).Number(TEXT("z")); })
+	 .VectorShape(EMcpVectorShape::Vector)
 	 .Required({TEXT("actorName")});
 }
 
@@ -106,6 +113,7 @@ static void S_GetTransform(FMcpSchemaBuilder& B)
 static void S_SetVisibility(FMcpSchemaBuilder& B)
 {
 	B.String(TEXT("actorName"), TEXT("Name of the actor."))
+	 .NameLike()
 	 .Bool(TEXT("visible"), TEXT("Whether the item/actor is visible."))
 	 .Required({TEXT("actorName"), TEXT("visible")});
 }

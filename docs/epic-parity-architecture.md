@@ -71,6 +71,50 @@ pipeline's Policy stage is the safety net (e.g. inside batch items).
 transaction; on any failure the transaction is cancelled (rollback) and not
 saved.
 
+## Preconditions (WS-5a)
+
+`McpPreconditionStage` (stage order 300) checks constraints declared on
+`FMcpParamDecl`, so rules come from the same schema fragment as the published
+schema:
+
+- `intRange` — numeric value within `[IntRangeMin, IntRangeMax]`
+  (e.g. `run_tests.maxTests`, `get_log.count`, `set_scalability.level`).
+- `nameLike` — name/path length at most `MaxLength` (default 960 = `NAME_SIZE
+  - 64`), and path + name + 160-char margin must stay under `NAME_SIZE` (1024).
+- `vectorShape` — `Vector`/`Vector2D` arrays need the right arity of finite
+  numbers; `Rotator` also accepts an object of pitch/yaw/roll numbers; unknown
+  members or wrong shapes are refused (handlers would read them as zero).
+- `double_slash_path` — any content path containing `//` (e.g. `/Game//Bad`).
+- `null` — a required param sent as JSON `null` is refused; null optional
+  fields are stripped from the payload so handlers treat them as absent.
+
+Refusals return `errorCode: PRECONDITION_FAILED` with data
+`{reason, param, value, expected}`.
+
+## Readback (WS-5b)
+
+`FMcpReadbackRegistry` maps `tool.action` to `{Before, Verify}` probes. The
+pipeline reads a pre-state (hook order 350), runs the transaction + executor,
+then verifies the post-state (stage order 600, before the response is routed):
+
+- On pass, the response data gets `readback: {checked: true, ok: true}`.
+- On mismatch, the captured response is turned into a failure with
+  `errorCode: READBACK_MISMATCH`, `readback.ok: false`, and the detail message
+  (silent success becomes an error).
+- Built-in checks: `system_control.set_cvar`, `control_actor.set_transform`,
+  `control_actor.set_visibility`, `control_actor.spawn`,
+  `system_control.set_project_setting`. Extensions register via
+  `FMcpReadbackRegistry::Get().RegisterCheck`.
+
+## Code execution gating
+
+`system_control.execute_python` carries `EMcpCallFlags::CodeExec`:
+- `MCP_ALLOW_CODE_EXEC=0` refuses it with `POLICY_REFUSED`
+  (`policyVerdict: code_execution_disabled`); default allows it.
+- Under PIE the PieSafety stage refuses Python code that would compile/save
+  assets (`compile_blueprint`, `save_loaded_asset`, `save_packages`, ...)
+  unless `force:true`; reading the live world during PIE stays allowed.
+
 ## JsonFn tools
 
 `McpJsonFnRegistry::RegisterJsonFnTool` (and `...Ctx` variant) registers a
@@ -102,7 +146,7 @@ into MCP `image` content blocks and strips the internal key.
 | `commit` | stages allowlisted paths (`Source`, `Config`, `Plugins/*/Source`) |
 | `run_ubt` | runs UBT with the Linux ARM64 toolchain env injected, parses Clang + MSVC diagnostics into `{file,line,column,severity,message}` |
 | `get_build_status` | last build status/exitCode/logPath |
-| `editor_restart` | schedules editor exit + detached relaunch (2s delay) |
+| `editor_restart` | saves dirty packages, writes a `Saved/McpRestart/relaunch.sh` watcher, exits in 2s, watcher relaunches after the pid exits (reusing `-nullrhi` flags for headless editors) |
 | `wait_editor_ready` | confirms reachability |
 
 Path allowlist refuses `..`, absolute paths, `Intermediate/`, `Binaries/`,

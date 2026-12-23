@@ -279,14 +279,41 @@ void UMcpAutomationBridgeSubsystem::ProcessAutomationRequest(
         FMcpExecutorFn Executor = [&](FMcpCallContext &InCtx) -> bool {
           const bool bExecuted =
               Call->Execute(*this, RequestId, Payload, RequestingSocket);
-          InCtx.bSucceeded = LastResponseErrorCode.IsEmpty();
-          InCtx.ErrorCode = LastResponseErrorCode;
-          InCtx.Message = LastResponseErrorMessage;
+          if (InCtx.bResponseCaptured)
+          {
+            InCtx.bSucceeded = InCtx.CapturedSuccess;
+            InCtx.ErrorCode = InCtx.CapturedErrorCode;
+            InCtx.Message = InCtx.CapturedMessage;
+          }
+          else
+          {
+            InCtx.bSucceeded = LastResponseErrorCode.IsEmpty();
+            InCtx.ErrorCode = LastResponseErrorCode;
+            InCtx.Message = LastResponseErrorMessage;
+          }
           return bExecuted && InCtx.bSucceeded;
         };
-        if (HandleAndLog(*CallLabel, [&]() {
-              return FMcpDispatchPipeline::Get().Run(Ctx, Executor);
-            })) {
+        const bool bPipelineHandled = FMcpDispatchPipeline::Get().Run(Ctx, Executor);
+        // Route the (possibly readback-amended) captured response through the
+        // normal response path now that the pipeline's active context is gone.
+        if (Ctx.bResponseCaptured)
+        {
+          bDispatchHandled = true;
+          SendAutomationResponse(RequestingSocket, RequestId,
+                                 Ctx.CapturedSuccess, Ctx.CapturedMessage,
+                                 Ctx.CapturedResult, Ctx.CapturedErrorCode,
+                                 Origin);
+        }
+        // A stage short-circuit (policy/PIE/precondition refusal) or the
+        // captured response path already answered the request: the call is
+        // handled even though Run returned false.
+        const bool bHandledByPipeline = bPipelineHandled || Ctx.bAborted || Ctx.bResponseCaptured;
+        if (HandleAndLog(*CallLabel, [&]() { return bHandledByPipeline; })) {
+          if (Ctx.bResponseCaptured)
+          {
+            // Response already routed above; do not re-error as silent.
+            return;
+          }
           FailIfSilentlyConsumed();
           return;
         }

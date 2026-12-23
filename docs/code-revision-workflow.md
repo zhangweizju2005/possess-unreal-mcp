@@ -17,8 +17,11 @@ operate on the project root (override with `MCP_CODE_ROOT` for tests).
    `{status, exitCode, logPath, errorCount, warningCount, diagnostics:[{file,line,column,severity,message}]}`.
    Clang (`file:line:col: error: ...`) and MSVC (`file(line): error C####: ...`)
    formats are both parsed.
-5. **`manage_code { action: "editor_restart" }`** — schedules editor exit and a
-   detached relaunch; wait for the MCP endpoint, then verify with `tools/list`.
+5. **`manage_code { action: "editor_restart" }`** — saves dirty packages
+   (`save: true`), writes `Saved/McpRestart/relaunch.sh` + `relaunch.log`, exits
+   the editor in ~2s, and the detached watcher relaunches after the old pid
+   exits (reusing `-nullrhi` for headless test editors). Wait for port 3123 and
+   verify with `tools/list` / `smoke_http.py`.
 6. **`manage_code { action: "commit", message: "...", path: "Source/MyFile.cpp" }`**
    — stages allowlisted paths only and commits.
 7. On failure: **`manage_code { action: "restore", label: "before-edit", path: ... }`**

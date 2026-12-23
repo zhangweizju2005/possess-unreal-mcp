@@ -413,7 +413,9 @@ static void S_SaveAll(FMcpSchemaBuilder&) {}
 static void S_CreateMaterial(FMcpSchemaBuilder& B)
 {
 	B.String(TEXT("name"), TEXT("Name identifier."))
+	 .NameLike()
 	 .String(TEXT("path"), TEXT("Path to a directory."))
+	 .NameLike()
 	 .String(TEXT("materialDomain"), TEXT("create_material/set_material_domain: Surface|DeferredDecal|LightFunction|Volume|PostProcess|UI."))
 	 .String(TEXT("blendMode"), TEXT("create_material/set_blend_mode: Opaque|Masked|Translucent|Additive|Modulate|AlphaComposite|AlphaHoldout. combine_textures: Normal|Multiply|Screen|Overlay|Add."))
 	 .String(TEXT("shadingModel"), TEXT("create_material/set_shading_model: Unlit|DefaultLit|Subsurface|SubsurfaceProfile|PreintegratedSkin|ClearCoat|Hair|Cloth|Eye|TwoSidedFoliage|ThinTranslucent."))

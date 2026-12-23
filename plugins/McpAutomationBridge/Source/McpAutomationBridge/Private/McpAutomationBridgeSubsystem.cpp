@@ -6,6 +6,7 @@
 
 #include "McpAutomationBridgeSubsystem.h"
 #include "MCP/McpNativeTransport.h"
+#include "MCP/Middleware/McpDispatchPipeline.h"
 #include "MCP/McpConsolidatedActionRouting.h"
 #include "MCP/McpStartupValidation.h"
 #include "HAL/PlatformTLS.h"
@@ -843,6 +844,24 @@ void UMcpAutomationBridgeSubsystem::SendAutomationResponse(
   FString EffectiveMessage = Message;
   FString EffectiveErrorCode = ErrorCode;
   TSharedPtr<FJsonObject> EffectiveResult = Result;
+
+  // WS-5b response capture: when a pipeline Run() is active, buffer the
+  // handler's raw response so post stages (Readback/Image) can amend it; the
+  // pipeline owner calls SendAutomationResponse again after Run() completes
+  // (the active context is restored to null by then), keeping the normal
+  // engine-error fold / sanitize / batch-intercept / routing path intact.
+  if (FMcpCallContext* ActiveCtx = FMcpDispatchPipeline::GetActiveContext())
+  {
+    if (ActiveCtx->RequestId == RequestId && !ActiveCtx->bResponseCaptured)
+    {
+      ActiveCtx->bResponseCaptured = true;
+      ActiveCtx->CapturedSuccess = bSuccess;
+      ActiveCtx->CapturedMessage = Message;
+      ActiveCtx->CapturedErrorCode = ErrorCode;
+      ActiveCtx->CapturedResult = Result;
+      return;
+    }
+  }
 
   if (bSuccess && bProcessingAutomationRequest)
   {

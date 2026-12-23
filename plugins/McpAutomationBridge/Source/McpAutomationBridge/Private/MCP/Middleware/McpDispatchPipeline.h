@@ -41,6 +41,22 @@ struct FMcpCallContext
 
 	/** JSON-encoded result payload the executor produced (for activity/readback). */
 	TSharedPtr<FJsonObject> ResultData;
+
+	/** Response captured by the subsystem while this context is active (WS-5b
+	 *  readback/amend before the final route). */
+	bool bResponseCaptured = false;
+	bool CapturedSuccess = false;
+	FString CapturedMessage;
+	FString CapturedErrorCode;
+	TSharedPtr<FJsonObject> CapturedResult;
+
+	/** Readback check scratch (before snapshot + final report). */
+	TSharedPtr<FJsonObject> ReadbackBefore;
+	TSharedPtr<FJsonObject> ReadbackReport;
+
+	/** Transaction bookkeeping (set by the Transaction hook; readback may undo). */
+	bool bTransactionOpened = false;
+	bool bTransactionEnded = false;
 };
 
 using FMcpStageFn = TFunction<bool(FMcpCallContext&)>;
@@ -82,6 +98,10 @@ public:
 
 	/** True once the built-in stages are registered (idempotent). */
 	void EnsureBuiltinStages();
+
+	/** Active context on the current thread while Run() executes (response buffer
+	 *  capture); nullptr outside a pipeline run. */
+	static FMcpCallContext* GetActiveContext();
 
 private:
 	struct FStageEntry
