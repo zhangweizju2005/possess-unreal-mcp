@@ -900,10 +900,28 @@ namespace McpRuntimeAuditTools
 				}
 				TSharedRef<SWidget> Slate = Inst->TakeWidget();
 				Slate->SlatePrepass(1.0f);
+				// Painting one frame through FWidgetRenderer lays the tree out so
+				// GetCachedGeometry() reports the real slot width. Without a real
+				// RHI (-nullrhi) layout never runs and only overflows that can be
+				// inferred from desired width are reported.
+				FWidgetRenderer* LayoutRenderer = nullptr;
+				UTextureRenderTarget2D* LayoutRT = nullptr;
+				if (FApp::CanEverRender())
+				{
+					LayoutRenderer = new FWidgetRenderer(/*bUseGammaCorrection*/ true);
+					LayoutRT = FWidgetRenderer::CreateTargetFor(FVector2D(1920, 1080), TF_Bilinear, true);
+					if (LayoutRT)
+					{
+						LayoutRenderer->DrawWidget(LayoutRT, Slate, FVector2D(1920, 1080), 0.f);
+						LayoutRenderer->DrawWidget(LayoutRT, Slate, FVector2D(1920, 1080), 0.016f);
+						FlushRenderingCommands();
+					}
+				}
 
 				FSlateRenderer* Renderer = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetRenderer() : nullptr;
 				if (!Renderer)
 				{
+					if (LayoutRenderer) BeginCleanup(LayoutRenderer);
 					Inst->MarkAsGarbage();
 					return FMcpResult::Error(TEXT("NO_SLATE_RENDERER"), TEXT("Slate renderer is unavailable; text measurement requires Slate"));
 				}
@@ -1001,6 +1019,7 @@ namespace McpRuntimeAuditTools
 					if (bIsOverflow) Overflows.Add(MakeShared<FJsonValueObject>(RowObj));
 					if (bAll) Rows.Add(MakeShared<FJsonValueObject>(RowObj));
 				}
+				if (LayoutRenderer) BeginCleanup(LayoutRenderer);
 				Inst->MarkAsGarbage();
 
 				auto Data = MakeShared<FJsonObject>();

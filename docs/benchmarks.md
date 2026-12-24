@@ -123,6 +123,12 @@ Counts re-verified live 2026-12-23 (`all=22`, `core=11`, `compact=26`, `ext=6`);
 - `Automation RunTests` filter `Mcp`: Possess-owned tests 14/14 PASS. (The other
   39 engine `AI.ModelContextProtocol` tests need a live HTTP server and fail
   under this `-nullrhi` run; they are not a Possess regression.)
-- GUI-only actions (`widget_render` with real RHI, `text_overflow_audit`
-  measurement under Slate layout, `ui_click` on a real button) are covered by
-  the clean-refusal/structure paths here; full RHI rendering needs a GUI run.
+- GUI-mode (`DISPLAY=:0`, Vulkan) verification of the new actions:
+  `widget_render` on `/Game/UI/WBP_McpAuditProbe` produced a valid 1280x720
+  PNG (26,152 bytes, `nonBlackPercent` 1.74; 640x360 in PIE also OK) and
+  `image_stats` read it back; `text_overflow_audit` with the renderer-driven
+  layout reported `LongText` overflow (`desiredWidth 1133 px` vs
+  `allottedWidth 120 px`, verdict `overflow`) and `verdict: overflow`;
+  `ui_key Enter` dispatched cleanly; `ui_click NoSuchButton_ZZZ` and
+  in-PIE `ui_click PlayButton` returned `BUTTON_NOT_FOUND` with
+  `availableButtons: []` (the probe widget is not added to the PIE viewport).
