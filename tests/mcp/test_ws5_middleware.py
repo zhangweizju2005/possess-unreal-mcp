@@ -9,9 +9,12 @@ Sections (each runs when its expectation holds):
   - readback: set_cvar succeeds with readback.ok=true; set_transform and
     set_visibility on a spawned test actor return readback.ok=true;
     spawn returns readback.ok=true
-  - code-exec: when --expect-codeexec-denied is passed (editor started with
-    MCP_ALLOW_CODE_EXEC=0) execute_python must be refused with POLICY_REFUSED
-    (policyVerdict code_execution_disabled).
+  - code-exec: denied by default; --expect-codeexec-denied asserts the refusal
+    (POLICY_REFUSED / code_execution_disabled), --expect-codeexec-allowed
+    asserts success and requires the editor to be started with
+    MCP_ALLOW_CODE_EXEC=1.
+  - hardening: run_ubt rejects unsafe target tokens and apply_patch rejects a
+    patch path outside the project/Saved roots.
 """
 
 from __future__ import annotations
@@ -120,6 +123,17 @@ def main() -> int:
     check(not r.get("isError") and rb.get("ok") == True, "set_visibility returns readback.ok=true")
 
     call("control_actor", {"action": "delete", "actorName": actor})
+
+    # --- hardening: unsafe build token / out-of-root patch path ---
+    r = call("manage_code", {"action": "run_ubt", "target": "Bad/Target"})
+    env = parse_tool_payload(r); d = payload_data(env)
+    check(bool(r.get("isError")) and d.get("errorCode") == "INVALID_ARGUMENT",
+          "run_ubt rejects an unsafe target token")
+
+    r = call("manage_code", {"action": "apply_patch", "path": "/etc/hostname"})
+    env = parse_tool_payload(r); d = payload_data(env)
+    check(bool(r.get("isError")) and d.get("errorCode") == "PATH_NOT_ALLOWED",
+          "apply_patch rejects a path outside the project/Saved roots")
 
     # --- code-exec gating ---
     if args.expect_codeexec_denied:

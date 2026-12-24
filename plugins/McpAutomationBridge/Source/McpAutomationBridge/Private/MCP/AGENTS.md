@@ -10,7 +10,7 @@ MCP/
 |-- McpToolRegistry.cpp/.h        # canonical self-describing tool registry
 |-- McpSchemaBuilder.cpp/.h       # JSON schema builder DSL
 |-- McpToolDefinition.h           # base class and dispatch patterns
-`-- Tools/McpTool_*.cpp           # 21 self-registering tool definitions
+`-- Tools/McpTool_*.cpp           # 22 self-registering tool definitions
 ```
 
 ## WHERE TO LOOK
@@ -20,7 +20,7 @@ MCP/
 | Change JSON-RPC shape | `McpJsonRpc.*` | Centralize result/error envelope formatting |
 | Add native tool metadata | `Tools/McpTool_*.cpp` | Subclass `FMcpToolDefinition` and use `MCP_REGISTER_TOOL` |
 | Change schema construction | `McpSchemaBuilder.*` | Keep schema JSON generated through builder helpers |
-| Change canonical list | `McpToolRegistry.cpp` | Only 21 parent tool names are accepted |
+| Change canonical list | `McpToolRegistry.cpp` | Only 22 parent tool names are accepted |
 
 ## TRANSPORT CONVENTIONS
 - `GET /mcp` returns 405 Method Not Allowed (pull-only — no notification stream).

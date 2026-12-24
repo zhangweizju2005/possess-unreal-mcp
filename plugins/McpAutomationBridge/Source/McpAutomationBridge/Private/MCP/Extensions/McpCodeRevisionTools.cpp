@@ -373,25 +373,45 @@ namespace McpCodeRevisionTools
 				return FMcpResult::Ok(Data, TEXT("patch exported"));
 			});
 
-		Register(TEXT("apply_patch"), TEXT("Apply a unified diff patch via git apply --check then apply."),
+		Register(TEXT("apply_patch"), TEXT("Apply a unified diff patch via git apply --check then apply. Patch file must be under the project or Saved/McpPatches."),
 			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
 			[](FMcpSchemaBuilder& B)
 			{
-				B.String(TEXT("path"), TEXT("Absolute path to the .patch file."));
+				B.String(TEXT("path"), TEXT("Absolute path to the .patch file (must be under the project root or Saved/McpPatches)."));
 				B.Required({TEXT("path")});
 			},
 			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
 			{
 				FString Path;
 				Args->TryGetStringField(TEXT("path"), Path);
-				if (Path.IsEmpty() || !IFileManager::Get().FileExists(*Path))
+				if (Path.IsEmpty())
 				{
-					return FMcpResult::Error(TEXT("FILE_NOT_FOUND"), FString::Printf(TEXT("patch not found: %s"), *Path));
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("path is required"));
+				}
+				const FString FullPath = FPaths::ConvertRelativePathToFull(Path);
+				const FString FullProject = ProjectRoot();
+				// Keep Saved/ relative to the active root (MCP_CODE_ROOT in tests).
+				const FString FullSaved = FPaths::ConvertRelativePathToFull(FullProject / TEXT("Saved"));
+				const bool bUnderProject = FPaths::IsUnderDirectory(FullPath, FullProject);
+				const bool bUnderSaved = FPaths::IsUnderDirectory(FullPath, FullSaved);
+				if (!bUnderProject && !bUnderSaved)
+				{
+					return FMcpResult::Error(TEXT("PATH_NOT_ALLOWED"),
+						FString::Printf(TEXT("patch path '%s' must be under the project root or Saved/"), *Path));
+				}
+				if (!FullPath.EndsWith(TEXT(".patch")) && !FullPath.EndsWith(TEXT(".diff")))
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+						TEXT("patch path must end with .patch or .diff"));
+				}
+				if (!IFileManager::Get().FileExists(*FullPath))
+				{
+					return FMcpResult::Error(TEXT("FILE_NOT_FOUND"), FString::Printf(TEXT("patch not found: %s"), *FullPath));
 				}
 				FString Out, Err; int32 Code = -1;
-				RunGit(FString::Printf(TEXT("apply --check --whitespace=nowarn \"%s\""), *Path), Out, Err, Code);
+				RunGit(FString::Printf(TEXT("apply --check --whitespace=nowarn \"%s\""), *FullPath), Out, Err, Code);
 				if (Code != 0) return FMcpResult::Error(TEXT("PATCH_CHECK_FAILED"), Err.IsEmpty() ? Out : Err);
-				RunGit(FString::Printf(TEXT("apply --whitespace=nowarn \"%s\""), *Path), Out, Err, Code);
+				RunGit(FString::Printf(TEXT("apply --whitespace=nowarn \"%s\""), *FullPath), Out, Err, Code);
 				if (Code != 0) return FMcpResult::Error(TEXT("PATCH_APPLY_FAILED"), Err.IsEmpty() ? Out : Err);
 				return FMcpResult::Ok(MakeShared<FJsonObject>(), TEXT("patch applied"));
 			});
@@ -433,26 +453,29 @@ namespace McpCodeRevisionTools
 			});
 
 		// --- UBT build + diagnostics ------------------------------------------
-		Register(TEXT("run_ubt"), TEXT("Run a UBT build (Linux ARM64 toolchain env injected) and parse diagnostics into file/line/column/severity/message."),
+		Register(TEXT("run_ubt"), TEXT("Run a UBT build (Linux ARM64 toolchain env injected) and parse diagnostics into file/line/column/severity/message. When wait=false the build runs detached and get_build_status polls completion."),
 			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
 			[](FMcpSchemaBuilder& B)
 			{
 				B.String(TEXT("target"), TEXT("UBT target (default <Project>Editor)."));
 				B.String(TEXT("platform"), TEXT("Platform token (default Linux)."));
 				B.String(TEXT("configuration"), TEXT("Configuration (default Development)."));
-				B.Bool(TEXT("wait"), TEXT("Wait for the build to finish (default true)."));
+				B.Bool(TEXT("wait"), TEXT("Wait for the build to finish (default false). When false, returns immediately with status=running; poll get_build_status. wait=true blocks the editor game thread for up to timeoutSeconds."));
+				B.Integer(TEXT("timeoutSeconds"), TEXT("Max seconds to wait when wait=true (default 600, max 1200)."));
 				B.Bool(TEXT("noUBA"), TEXT("Pass -NoUBA (default true)."));
 				B.Integer(TEXT("maxActions"), TEXT("MaxParallelActions (default 20)."));
 			},
 			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
 			{
 				FString Target, Platform, Configuration;
-				bool bWait = true, bNoUBA = true;
+				bool bWait = false, bNoUBA = true;
 				int32 MaxActions = 20;
+				int32 TimeoutSeconds = 600;
 				Args->TryGetStringField(TEXT("target"), Target);
 				Args->TryGetStringField(TEXT("platform"), Platform);
 				Args->TryGetStringField(TEXT("configuration"), Configuration);
 				Args->TryGetBoolField(TEXT("wait"), bWait);
+				Args->TryGetNumberField(TEXT("timeoutSeconds"), TimeoutSeconds);
 				Args->TryGetBoolField(TEXT("noUBA"), bNoUBA);
 				Args->TryGetNumberField(TEXT("maxActions"), MaxActions);
 				if (Target.IsEmpty())
@@ -462,6 +485,37 @@ namespace McpCodeRevisionTools
 				if (Platform.IsEmpty()) Platform = TEXT("Linux");
 				if (Configuration.IsEmpty()) Configuration = TEXT("Development");
 				MaxActions = FMath::Clamp(MaxActions, 1, 32);
+				TimeoutSeconds = FMath::Clamp(TimeoutSeconds, 1, 1200);
+
+				// These values are interpolated into a bash script; keep them to
+				// plain identifiers and known platform/config tokens.
+				auto IsSafeBuildToken = [](const FString& Value) -> bool
+				{
+					if (Value.IsEmpty() || Value.Len() > 64) return false;
+					for (const TCHAR C : Value)
+					{
+						if (!FChar::IsAlnum(C) && C != TEXT('_') && C != TEXT('-') && C != TEXT('.')) return false;
+					}
+					return true;
+				};
+				static const TSet<FString> KnownPlatforms = {TEXT("Linux"), TEXT("Win64"), TEXT("Mac")};
+				static const TSet<FString> KnownConfigurations = {
+					TEXT("Development"), TEXT("DebugGame"), TEXT("Shipping"), TEXT("Test")};
+				if (!IsSafeBuildToken(Target))
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+						FString::Printf(TEXT("target '%s' must be an alphanumeric/underscore target name"), *Target));
+				}
+				if (!KnownPlatforms.Contains(Platform))
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+						FString::Printf(TEXT("platform '%s' is not one of Linux/Win64/Mac"), *Platform));
+				}
+				if (!KnownConfigurations.Contains(Configuration))
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+						FString::Printf(TEXT("configuration '%s' is not one of Development/DebugGame/Shipping/Test"), *Configuration));
+				}
 
 				const FString BuildSh = FPaths::Combine(FPaths::EngineDir(), TEXT("Build/BatchFiles/Linux/Build.sh"));
 				if (!IFileManager::Get().FileExists(*BuildSh))
@@ -491,7 +545,8 @@ namespace McpCodeRevisionTools
 				}
 
 				// Write the command to a script file: passing nested quotes through
-				// CreateProc's argument splitting is fragile.
+				// CreateProc's argument splitting is fragile. The script writes the
+				// real shell exit code to <log>.rc so get_build_status can poll it.
 				const FString EnvPrefix = BuildEnvironmentScript();
 				const FString ScriptPath = LogPath + TEXT(".sh");
 				const FString Script = FString::Printf(
@@ -504,10 +559,85 @@ namespace McpCodeRevisionTools
 					TEXT("/bin/bash"), *ScriptPath,
 					true, false, false, &Pid, 0, nullptr, nullptr);
 
+				if (!Proc.IsValid())
+				{
+					FScopeLock Lock(&CodeMutex());
+					LastBuild().Status = TEXT("failed");
+					LastBuild().ExitCode = -1;
+					LastBuild().CompletedAt = FPlatformTime::Seconds();
+					return FMcpResult::Error(TEXT("BUILD_LAUNCH_FAILED"), TEXT("Failed to launch UBT build process"));
+				}
+
+				auto CollectDiagnostics = [&](const bool bFinished, int32 ExitCode) -> TSharedPtr<FJsonObject>
+				{
+					{
+						FScopeLock Lock(&CodeMutex());
+						FCodeBuildState& B = LastBuild();
+						B.ExitCode = ExitCode;
+						B.Status = (!bFinished) ? TEXT("timeout") : (ExitCode == 0 ? TEXT("succeeded") : TEXT("failed"));
+						B.CompletedAt = FPlatformTime::Seconds();
+					}
+
+					FString LogText;
+					FFileHelper::LoadFileToString(LogText, *LogPath);
+					TArray<FDiagnostic> Diags;
+					ParseDiagnostics(LogText, Diags, 100);
+					int32 Errors = 0, Warnings = 0;
+					for (const FDiagnostic& D : Diags)
+					{
+						if (D.Severity == TEXT("error")) ++Errors; else ++Warnings;
+					}
+
+					auto Data = MakeShared<FJsonObject>();
+					{
+						FScopeLock Lock(&CodeMutex());
+						const FCodeBuildState& B = LastBuild();
+						Data->SetStringField(TEXT("buildId"), B.BuildId);
+						Data->SetStringField(TEXT("status"), B.Status);
+						Data->SetNumberField(TEXT("exitCode"), B.ExitCode);
+						Data->SetStringField(TEXT("logPath"), B.LogPath);
+						Data->SetStringField(TEXT("target"), B.Target);
+					}
+					Data->SetNumberField(TEXT("errorCount"), Errors);
+					Data->SetNumberField(TEXT("warningCount"), Warnings);
+					TArray<TSharedPtr<FJsonValue>> Arr;
+					for (const FDiagnostic& D : Diags)
+					{
+						auto O = MakeShared<FJsonObject>();
+						O->SetStringField(TEXT("file"), D.File);
+						O->SetNumberField(TEXT("line"), D.Line);
+						O->SetNumberField(TEXT("column"), D.Column);
+						O->SetStringField(TEXT("severity"), D.Severity);
+						O->SetStringField(TEXT("message"), D.Message);
+						Arr.Add(MakeShared<FJsonValueObject>(O));
+					}
+					Data->SetArrayField(TEXT("diagnostics"), Arr);
+					Data->SetBoolField(TEXT("finished"), bFinished);
+					Data->SetBoolField(TEXT("timedOut"), !bFinished);
+					return Data;
+				};
+
+				if (!bWait)
+				{
+					FPlatformProcess::CloseProc(Proc);
+					auto Data = MakeShared<FJsonObject>();
+					{
+						FScopeLock Lock(&CodeMutex());
+						const FCodeBuildState& B = LastBuild();
+						Data->SetStringField(TEXT("buildId"), B.BuildId);
+						Data->SetStringField(TEXT("status"), B.Status);
+						Data->SetStringField(TEXT("logPath"), B.LogPath);
+						Data->SetStringField(TEXT("target"), B.Target);
+					}
+					Data->SetNumberField(TEXT("pid"), static_cast<double>(Pid));
+					Data->SetBoolField(TEXT("wait"), false);
+					return FMcpResult::Ok(Data, TEXT("UBT build started (wait=false). Poll get_build_status for completion."));
+				}
+
 				bool bFinished = false;
 				int32 ExitCode = -1;
 				const double StartWait = FPlatformTime::Seconds();
-				while (Proc.IsValid() && FPlatformTime::Seconds() - StartWait < 600.0)
+				while (Proc.IsValid() && FPlatformTime::Seconds() - StartWait < static_cast<double>(TimeoutSeconds))
 				{
 					if (!FPlatformProcess::IsProcRunning(Proc))
 					{
@@ -517,8 +647,16 @@ namespace McpCodeRevisionTools
 					}
 					FPlatformProcess::Sleep(0.25f);
 				}
+				const bool bTimedOut = !bFinished;
 				if (Proc.IsValid())
 				{
+					if (bTimedOut)
+					{
+						// Do not leave a runaway build consuming the machine; the
+						// wait loop is game-thread blocking, so a timeout must end
+						// the process, not just stop watching it.
+						FPlatformProcess::TerminateProc(Proc, true);
+					}
 					FPlatformProcess::CloseProc(Proc);
 				}
 				if (bFinished)
@@ -532,77 +670,64 @@ namespace McpCodeRevisionTools
 					}
 				}
 
-				{
-					FScopeLock Lock(&CodeMutex());
-					FCodeBuildState& B = LastBuild();
-					B.ExitCode = ExitCode;
-					B.Status = (!bFinished) ? TEXT("timeout") : (ExitCode == 0 ? TEXT("succeeded") : TEXT("failed"));
-					B.CompletedAt = FPlatformTime::Seconds();
-				}
+				TSharedPtr<FJsonObject> Data = CollectDiagnostics(bFinished, ExitCode);
 
-				FString LogText;
-				FFileHelper::LoadFileToString(LogText, *LogPath);
-				TArray<FDiagnostic> Diags;
-				ParseDiagnostics(LogText, Diags, 100);
-				int32 Errors = 0, Warnings = 0;
-				for (const FDiagnostic& D : Diags)
-				{
-					if (D.Severity == TEXT("error")) ++Errors; else ++Warnings;
-				}
-
-				auto Data = MakeShared<FJsonObject>();
-				{
-					FScopeLock Lock(&CodeMutex());
-					const FCodeBuildState& B = LastBuild();
-					Data->SetStringField(TEXT("buildId"), B.BuildId);
-					Data->SetStringField(TEXT("status"), B.Status);
-					Data->SetNumberField(TEXT("exitCode"), B.ExitCode);
-					Data->SetStringField(TEXT("logPath"), B.LogPath);
-				}
-				Data->SetNumberField(TEXT("errorCount"), Errors);
-				Data->SetNumberField(TEXT("warningCount"), Warnings);
-				TArray<TSharedPtr<FJsonValue>> Arr;
-				for (const FDiagnostic& D : Diags)
-				{
-					auto O = MakeShared<FJsonObject>();
-					O->SetStringField(TEXT("file"), D.File);
-					O->SetNumberField(TEXT("line"), D.Line);
-					O->SetNumberField(TEXT("column"), D.Column);
-					O->SetStringField(TEXT("severity"), D.Severity);
-					O->SetStringField(TEXT("message"), D.Message);
-					Arr.Add(MakeShared<FJsonValueObject>(O));
-				}
-				Data->SetArrayField(TEXT("diagnostics"), Arr);
-
+				int32 Errors = 0;
+				Data->TryGetNumberField(TEXT("errorCount"), Errors);
 				if (Errors > 0 || (!bFinished) || ExitCode != 0)
 				{
-					const FString StatusStr = Data->GetStringField(TEXT("status"));
+					FString StatusStr;
+					Data->TryGetStringField(TEXT("status"), StatusStr);
 					FMcpResult R = FMcpResult::Error(TEXT("BUILD_FAILED"),
 						FString::Printf(TEXT("UBT build %s (exit %d, %d errors)"),
 							*StatusStr, ExitCode, Errors));
 					R.Data = Data;
 					return R;
 				}
+				int32 Warnings = 0;
+				Data->TryGetNumberField(TEXT("warningCount"), Warnings);
 				return FMcpResult::Ok(Data, FString::Printf(TEXT("UBT build succeeded (%d warnings)"), Warnings));
 			});
 
-		Register(TEXT("get_build_status"), TEXT("Status of the last manage_code.run_ubt build (status, exitCode, logPath)."),
+		Register(TEXT("get_build_status"), TEXT("Status of the last manage_code.run_ubt build (status, exitCode, logPath). Polls the .rc file when a wait=false build is still running."),
 			EMcpCallFlags::None, nullptr,
 			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
 			{
 				FScopeLock Lock(&CodeMutex());
-				const FCodeBuildState& B = LastBuild();
-				auto Data = MakeShared<FJsonObject>();
+				FCodeBuildState& B = LastBuild();
 				if (B.BuildId.IsEmpty())
 				{
+					auto Data = MakeShared<FJsonObject>();
 					Data->SetStringField(TEXT("status"), TEXT("no_builds"));
 					return FMcpResult::Ok(Data, TEXT("No manage_code build has been started"));
 				}
+
+				// Refresh async builds: the launcher script writes <log>.rc on exit.
+				// A timed-out wait leaves the process detached, so keep polling
+				// its .rc too instead of freezing the status at "timeout".
+				if ((B.Status == TEXT("running") || B.Status == TEXT("timeout")) && !B.LogPath.IsEmpty())
+				{
+					const FString RcPath = B.LogPath + TEXT(".rc");
+					FString RcText;
+					if (FFileHelper::LoadFileToString(RcText, *RcPath))
+					{
+						B.ExitCode = FCString::Atoi(*RcText.TrimStartAndEnd());
+						B.Status = (B.ExitCode == 0) ? TEXT("succeeded") : TEXT("failed");
+						B.CompletedAt = FPlatformTime::Seconds();
+					}
+				}
+
+				auto Data = MakeShared<FJsonObject>();
 				Data->SetStringField(TEXT("buildId"), B.BuildId);
 				Data->SetStringField(TEXT("status"), B.Status);
 				Data->SetNumberField(TEXT("exitCode"), B.ExitCode);
 				Data->SetStringField(TEXT("logPath"), B.LogPath);
 				Data->SetStringField(TEXT("target"), B.Target);
+				Data->SetBoolField(TEXT("finished"), B.Status == TEXT("succeeded") || B.Status == TEXT("failed"));
+				if (B.CompletedAt > 0.0)
+				{
+					Data->SetNumberField(TEXT("durationSeconds"), B.CompletedAt - B.StartedAt);
+				}
 				return FMcpResult::Ok(Data, TEXT("build status"));
 			});
 

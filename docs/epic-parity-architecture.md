@@ -11,8 +11,8 @@ plugin remains the backbone: `McpToolSchema` is the pure contract kernel and
 |---|---|---|
 | L0 Transport | `McpNativeTransport` | Pull-only HTTP `/mcp`: protocol negotiation (`2025-03-26`/`2025-06-18`/`2025-11-25`), session state, `prompts/*` and `resources/*`, image content blocks, meta-tool short-circuit |
 | L1 Contract kernel | `McpToolSchema` | schema constraints + derived decls (`McpDeriveDecl`), `McpToolCatalog`, `McpToolPolicy`, `FMcpResult`/`FMcpImageBlock`, `McpResourceRegistry` |
-| L2 Middleware | `MCP/Middleware` | `McpDispatchPipeline` with stages Policy(100) / Pie(200) / Precondition(300) / Transaction(400) / Execute(500) / Readback(600) / Image(700) / Activity(800) |
-| L3 Discovery | transport meta tools | `find_tools`, `describe_tool`, `call_tool`, `enable_toolset`; `?tools=core|all|compact` |
+| L2 Middleware | `MCP/Middleware` | `McpDispatchPipeline` with stages Policy(100) / Pie(200) / Precondition(300) / Transaction(400) / Execute(500) / Image(700) / Activity(800), plus Readback hooks (350 snapshot, 450 verify before the transaction commits) |
+| L3 Discovery | transport meta tools | `find_tools`, `describe_tool`, `call_tool`, `enable_toolset`; `?tools=core|all|compact|ext` |
 | L4 Tool families | `MCP/Extensions` | `runtime.*` verification tools (WS-4), `manage_code.*` git/build tools (WS-6) via `McpJsonFnRegistry::RegisterJsonFnTool` |
 | L5 Skills | `Resources/Skills/*/SKILL.md` | served as MCP prompts (`prompts/list`/`get`) and resources (`possess://skills/<name>[/SKILL.md]`), plus built-in `possess://guide` |
 | L6 Tests | `tests/` | offline Python mirrors of the schema/docs lints, MCP smoke, protocol and runtime checks |
@@ -94,13 +94,17 @@ Refusals return `errorCode: PRECONDITION_FAILED` with data
 ## Readback (WS-5b)
 
 `FMcpReadbackRegistry` maps `tool.action` to `{Before, Verify}` probes. The
-pipeline reads a pre-state (hook order 350), runs the transaction + executor,
-then verifies the post-state (stage order 600, before the response is routed):
+pipeline reads a pre-state (hook order 350), runs the executor, then verifies
+the post-state in an after hook at order 450. After hooks run in reverse order,
+so the readback runs before the Transaction hook (400) commits or cancels:
 
 - On pass, the response data gets `readback: {checked: true, ok: true}`.
 - On mismatch, the captured response is turned into a failure with
   `errorCode: READBACK_MISMATCH`, `readback.ok: false`, and the detail message
-  (silent success becomes an error).
+  (silent success becomes an error). The Transaction hook then cancels the undo
+  scope, so UObject-backed changes (actor transform/visibility/spawn) are rolled
+  back. Console-variable and ini writes are not part of the undo transaction;
+  for those the mismatch is reported but not reverted.
 - Built-in checks: `system_control.set_cvar`, `control_actor.set_transform`,
   `control_actor.set_visibility`, `control_actor.spawn`,
   `system_control.set_project_setting`. Extensions register via
@@ -109,8 +113,9 @@ then verifies the post-state (stage order 600, before the response is routed):
 ## Code execution gating
 
 `system_control.execute_python` carries `EMcpCallFlags::CodeExec`:
-- `MCP_ALLOW_CODE_EXEC=0` refuses it with `POLICY_REFUSED`
-  (`policyVerdict: code_execution_disabled`); default allows it.
+- Code execution is denied by default; `MCP_ALLOW_CODE_EXEC=1` opts in.
+  When denied the call returns `POLICY_REFUSED`
+  (`policyVerdict: code_execution_disabled`).
 - Under PIE the PieSafety stage refuses Python code that would compile/save
   assets (`compile_blueprint`, `save_loaded_asset`, `save_packages`, ...)
   unless `force:true`; reading the live world during PIE stays allowed.

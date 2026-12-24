@@ -1,10 +1,12 @@
 # Epic 对齐集成与优化计划（Possess 骨干）
 
-- 状态：草案 / 计划
+- 状态：已实现并通过编译与 MCP 回归（Wave 0-3 落地于 `feat/epic-parity-integration`；2026-12-23 按外部评审做闭环修复，UBT 编译通过、`Automation RunTests Mcp` 52/52、离线与 MCP 实机套件通过；PIE/GUI/`editor_restart` E2E 待复跑）
 - 分支：`feat/epic-parity-integration`（自 `main` @ `809a84e`）
-- 日期：2026-12-22
+- 日期：2026-12-22（计划） / 2026-12-23（闭环）
 - 目标引擎：UE 5.8.4（Linux ARM64 / DGX Spark 为首个验证平台）
 - 目标：以 `possess-unreal-mcp` 的 `McpToolSchema + McpAutomationBridge` 为骨干，补齐 Epic 官方 MCP/Skills 契约能力，吸收 Enginewright 的写入可靠性与运行时验证、UEAgent 的目录/策略/回读/Skills，并用“git 管理的代码修订 + UBT 构建 + 编辑器重启”替代 Linux 上不可用的 Live Coding。
+
+> 2026-12-23 闭环说明：外部评审指出的主要缺口已复核并修复：WS-4 补齐 `pie_actors/pie_input/pie_travel/pie_walk_to/game_run/game_run_status/perf_capture/perf_scene/perf_gpu_profile`；`run_ubt` 的 `wait` 参数生效（`wait=false` 异步 + `get_build_status` 轮询 `.rc`）；Readback 在 Transaction 提交前验证，失败时标记 `READBACK_MISMATCH` 并由事务钩子回滚；`bAllowCodeExec` 默认关闭（可用 `MCP_ALLOW_CODE_EXEC=1` 显式开启）；`call_tool` 补齐顶层 `action` 解析；`apply_patch` 路径限制到项目/Saved；tools/list 保持默认 22 canonical（新增 `?tools=ext` 与 `enable_toolset` 扩展发现，core 模式不再回灌非 core 工具）；文档/基准数字已同步。2026-12-23 复核：UBT 编译通过；`Automation RunTests Mcp` 52/52 Success；离线套件、smoke、protocol、schema snapshot、WS-5 中间件与 runtime 核心 action 实机通过。已复跑：PIE start/state/actors/walk/input/stop（headless）、`pie_travel`（OpenWorld）、`perf_gpu_profile`（stat gpu）、`game_run`+`game_run_status`（ZenServer 就绪）、`run_ubt wait=false`+`get_build_status` 轮询、`enable_toolset` 扩展族可见性、GUI 非黑截图。仍待复跑：`editor_restart` 完整 E2E。
 
 ---
 

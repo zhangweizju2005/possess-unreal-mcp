@@ -1,8 +1,25 @@
 # Schema regression tests
 
-Two self-contained checks on the bridge's published tool contract.
+Canonical entrypoint (cross-platform, no PowerShell required):
 
-## schema-snapshot-test.ps1
+```bash
+python3 tests/py/run_all.py
+```
+
+This runs the Python schema/docs/contract checks (param reconciliation, action-decl lint, silent-success lint, docs reference, contract vectors, git revision static). The legacy `.ps1` scripts remain in this directory for Windows/PowerShell compatibility but are not the primary CI/local path.
+
+## Python checks (canonical)
+
+```bash
+python3 tests/schema/param-reconciliation-test.py
+python3 tests/schema/action-decl-lint.py
+python3 tests/schema/silent-success-lint.py
+python3 tests/docs/docs-reference-test.py
+python3 tests/contracts/run_vectors.py
+python3 tests/code/test_git_revision.py
+```
+
+## schema-snapshot-test.ps1 (legacy/live)
 
 Pins `tools/list` against the checked-in golden (`tools-schema.golden.json`). Needs a running
 editor with the bridge live.
@@ -18,28 +35,19 @@ applied via `live_coding_compile` the live `tools/list` still serves the OLD sch
 "passed" until the next cold boot rebuilt the cache and the golden mismatched). Re-pin
 only against a cold-booted editor running a full rebuild of the schema change.
 
-## param-reconciliation-test.ps1
+## param-reconciliation-test.ps1 (legacy)
 
-Offline (no editor) static check of schemas vs. handler source, both directions: schema params no
-handler reads (dead params) and payload keys a handler reads that no schema declares
-(undiscoverable params). Deliberate exemptions live in `param-reconciliation-allowlist.txt` —
-each pin documents why (e.g. regex-invisible indirect reads through helpers).
+Offline (no editor) static check of schemas vs. handler source. Python version above is canonical.
 
 ```powershell
 pwsh -File tests/schema/param-reconciliation-test.ps1                  # check
 pwsh -File tests/schema/param-reconciliation-test.ps1 -UpdateAllowlist # re-pin
 ```
 
-## action-decl-lint.ps1
+## action-decl-lint.ps1 (legacy)
 
-Handler source vs the authored action declarations (`Private/MCP/Decls/McpDecl_*.h`
-— the server's per-action contract; see `docs/action-declarations.md`). Statically
-re-derives branch-local payload reads (brace-scope attribution — the machinery that
-used to *generate* the deleted parsed table, demoted to a drift detector) and fails
-when a handler branch reads a param its action's declaration doesn't list. One
-directional by design: the fleet-authored declarations legitimately contain reads
-this parser can't see. `action-decl-lint-allowlist.txt` pins the bootstrap's known
-parser mis-attributions.
+Handler source vs the authored action declarations (`Private/MCP/Calls/McpCalls_*.cpp` / contract declarations;
+see `docs/action-declarations.md`). Python version above is canonical.
 
 ```powershell
 pwsh -File tests/schema/action-decl-lint.ps1                  # check

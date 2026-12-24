@@ -298,9 +298,8 @@ namespace McpReadbackStage
 		RegisterBuiltins();
 
 		FMcpDispatchPipeline& Pipeline = FMcpDispatchPipeline::Get();
-		// Before hook: snapshot (Order 390, right before the transaction begins
-		// and before the executor).
-		Pipeline.AddHook(TEXT("Readback"), 350, {
+		// Before hook: snapshot (Order 350, before Transaction begins at 400).
+		Pipeline.AddHook(TEXT("ReadbackSnapshot"), 350, {
 			[](FMcpCallContext& Ctx) -> bool
 			{
 				if (!Ctx.Subsystem || !Ctx.Payload.IsValid()) return true;
@@ -311,8 +310,18 @@ namespace McpReadbackStage
 			},
 			[](FMcpCallContext&) -> bool { return true; }
 		});
-		// Post stage: verify and amend the captured response.
-		Pipeline.AddStage(TEXT("Readback"), FMcpDispatchPipeline::StageReadback, &McpReadbackStage::Run);
+
+		// After hook: verify BEFORE Transaction(400) commits. After hooks run in
+		// reverse order, so order 450 executes before 400's after-hook. On
+		// mismatch we mark the call failed so the Transaction hook cancels the
+		// undo scope instead of committing a silently-broken mutation.
+		Pipeline.AddHook(TEXT("ReadbackVerify"), 450, {
+			[](FMcpCallContext&) -> bool { return true; },
+			[](FMcpCallContext& Ctx) -> bool
+			{
+				return McpReadbackStage::Run(Ctx);
+			}
+		});
 	}
 
 	bool Run(FMcpCallContext& Ctx)
@@ -364,7 +373,9 @@ namespace McpReadbackStage
 			return true;
 		}
 
-		// Silent-success detected: turn the response into a failure.
+		// Silent-success detected: turn the response into a failure so the
+		// Transaction after-hook (which runs after this, lower order) cancels
+		// the undo scope instead of committing a bad mutation.
 		UE_LOG(LogMcpReadback, Warning, TEXT("readback mismatch for %s.%s: %s"),
 			*Ctx.Tool, *Ctx.Action, *Failure);
 		if (Ctx.bResponseCaptured)

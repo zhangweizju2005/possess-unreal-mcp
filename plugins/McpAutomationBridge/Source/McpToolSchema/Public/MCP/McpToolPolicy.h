@@ -19,7 +19,7 @@ struct FMcpPolicyConfig
 	bool bReadOnly = false;                    // refuse mutating calls
 	TSet<FString> DisabledDomains;             // lowercased domain names
 	TSet<FString> DisabledTools;               // lowercased "tool" or "tool.action"
-	bool bAllowCodeExec = true;                // false refuses EMcpCallFlags::CodeExec
+	bool bAllowCodeExec = false;               // false refuses EMcpCallFlags::CodeExec (set MCP_ALLOW_CODE_EXEC=1 to opt in)
 	bool bAllowNonTransactional = true;        // false refuses Mutating && !Transactional
 };
 

@@ -61,13 +61,17 @@ def main() -> int:
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ws2-modes", "version": "1"}}})
     sid = headers.get("Mcp-Session-Id")
     counts = {}
-    for mode in ("all", "core", "compact"):
+    names = {}
+    for mode in ("all", "core", "compact", "ext"):
         _, raw = post_raw(args.url + "?tools=" + mode, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, sid)
         tools = json.loads(raw)["result"]["tools"]
         counts[mode] = len(tools)
+        names[mode] = {t.get("name") for t in tools}
     check(counts.get("all") == 22, f"tools/list all has 22 tools (got {counts.get('all')})")
     check(counts.get("core", 0) < counts.get("all", 0) and counts.get("core", 0) >= 11, f"tools/list core subset ({counts.get('core')})")
     check(counts.get("compact", 0) >= 26, f"tools/list compact includes meta tools ({counts.get('compact')})")
+    check({"runtime", "manage_code"} <= names.get("ext", set()), f"tools/list ext exposes extension families ({sorted(names.get('ext', set()))})")
+    check("runtime" not in names.get("all", set()), "tools/list all stays backward compatible (no extension families)")
 
     # 3) discovery meta tools
     c = McpClient(args.url)

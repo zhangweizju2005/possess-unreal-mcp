@@ -366,7 +366,7 @@ void FMcpDispatchPipeline::EnsureBuiltinStages()
 #if WITH_EDITOR
 			if (GEditor && Ctx.TransactionIndex >= 0)
 			{
-				if (!Ctx.bSucceeded && !Ctx.ErrorCode.IsEmpty())
+				if (!Ctx.bSucceeded)
 				{
 					GEditor->CancelTransaction(Ctx.TransactionIndex);
 				}

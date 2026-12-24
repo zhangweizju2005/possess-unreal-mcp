@@ -1695,12 +1695,92 @@ FString FMcpNativeTransport::HandleToolsList(const TSharedPtr<FJsonValue>& Id, c
 			OutTools.Add(Meta);
 		}
 	}
+	else if (Mode == TEXT("ext"))
+	{
+		// Extension-only view: JsonFn tool families (runtime, manage_code) plus
+		// the discovery meta tools. Kept out of `all` so the default tools/list
+		// contract stays the 22 canonical tools.
+		for (const TSharedPtr<FJsonValue>& Meta : BuildMetaTools())
+		{
+			OutTools.Add(Meta);
+		}
+	}
 	else // all (default; backward compatible: the 22 canonical tools)
 	{
 		for (const TSharedPtr<FJsonValue>& ToolVal : *ToolsArr)
 		{
 			OutTools.Add(ToolVal);
 		}
+	}
+
+	// Append JsonFn extension tool families (runtime, manage_code, ...) only for
+	// the explicit `ext` mode or a session domain enabled via enable_toolset.
+	// Filter against the FULL canonical set, never the mode-filtered output:
+	// otherwise a `core` list would re-add the non-core canonical tools as
+	// "extension families" and every mode would collapse to the same set.
+	auto AppendExtensionFamilies = [&OutTools](const TSet<FString>& EnabledDomains, const bool bFilterByDomain)
+	{
+		TSet<FString> Known;
+		for (const TSharedPtr<FJsonValue>& V : OutTools)
+		{
+			const TSharedPtr<FJsonObject> O = V->AsObject();
+			FString N;
+			if (O.IsValid() && O->TryGetStringField(TEXT("name"), N)) { Known.Add(N.ToLower()); }
+		}
+		const TSet<FString>& Canonical = FMcpToolRegistry::GetCanonicalToolNames();
+		const TSharedPtr<const FMcpToolCatalog> Catalog = FMcpToolCatalog::GetCurrent();
+		if (!Catalog.IsValid())
+		{
+			FMcpToolCatalog::Refresh();
+		}
+		const TSharedPtr<const FMcpToolCatalog> CatalogSafe = FMcpToolCatalog::GetCurrent();
+		if (!CatalogSafe.IsValid())
+		{
+			return;
+		}
+		TMap<FString, TArray<FString>> ActionsByTool;
+		for (const TSharedPtr<const FMcpCatalogEntry>& E : CatalogSafe->Entries())
+		{
+			if (!E.IsValid()) continue;
+			const FString ToolLower = E->Tool.ToLower();
+			if (Canonical.Contains(E->Tool) || Known.Contains(ToolLower)) continue;
+			if (bFilterByDomain && !EnabledDomains.Contains(ToolLower) && !EnabledDomains.Contains(TEXT("*"))) continue;
+			ActionsByTool.FindOrAdd(E->Tool).Add(E->Action);
+		}
+		for (auto& Pair : ActionsByTool)
+		{
+			Pair.Value.Sort();
+			auto ToolObj = MakeShared<FJsonObject>();
+			ToolObj->SetStringField(TEXT("name"), Pair.Key);
+			ToolObj->SetStringField(TEXT("description"),
+				FString::Printf(TEXT("Extension tool family '%s' (%d actions). Use describe_tool/call_tool for full schema and invocation."),
+					*Pair.Key, Pair.Value.Num()));
+			auto Schema = MakeShared<FJsonObject>();
+			Schema->SetStringField(TEXT("type"), TEXT("object"));
+			auto Props = MakeShared<FJsonObject>();
+			auto ActionProp = MakeShared<FJsonObject>();
+			ActionProp->SetStringField(TEXT("type"), TEXT("string"));
+			TArray<TSharedPtr<FJsonValue>> EnumVals;
+			for (const FString& A : Pair.Value) { EnumVals.Add(MakeShared<FJsonValueString>(A)); }
+			ActionProp->SetArrayField(TEXT("enum"), EnumVals);
+			Props->SetObjectField(TEXT("action"), ActionProp);
+			Schema->SetObjectField(TEXT("properties"), Props);
+			TArray<TSharedPtr<FJsonValue>> Req;
+			Req.Add(MakeShared<FJsonValueString>(TEXT("action")));
+			Schema->SetArrayField(TEXT("required"), Req);
+			Schema->SetBoolField(TEXT("additionalProperties"), true);
+			ToolObj->SetObjectField(TEXT("inputSchema"), Schema);
+			OutTools.Add(MakeShared<FJsonValueObject>(ToolObj));
+			Known.Add(Pair.Key.ToLower());
+		}
+	};
+	if (Mode == TEXT("ext"))
+	{
+		AppendExtensionFamilies(EnabledDomains, /*bFilterByDomain=*/false);
+	}
+	else if (Mode == TEXT("core"))
+	{
+		AppendExtensionFamilies(EnabledDomains, /*bFilterByDomain=*/true);
 	}
 
 	auto ResultObj = MakeShared<FJsonObject>();
@@ -1854,8 +1934,20 @@ void FMcpNativeTransport::HandleToolsCall(
 
 		if (bMetaTool)
 		{
-			FMcpToolCatalog::Refresh();
+			// Catalog is built once at registration time (see EnsureCatalogBuilt)
+			// and only changes when new tools register; refresh on demand only
+			// when the snapshot is missing.
+			const TSharedPtr<const FMcpToolCatalog> CatalogIn = FMcpToolCatalog::GetCurrent();
+			if (!CatalogIn.IsValid())
+			{
+				FMcpToolCatalog::Refresh();
+			}
 			const TSharedPtr<const FMcpToolCatalog> Catalog = FMcpToolCatalog::GetCurrent();
+			if (!Catalog.IsValid())
+			{
+				SendMetaResult(false, TEXT("tool catalog unavailable"), nullptr, TEXT("CATALOG_UNAVAILABLE"));
+				return;
+			}
 			if (ToolName == TEXT("find_tools"))
 			{
 				FString QueryText; FString DomainFilter; int32 Limit = 15;
@@ -2032,6 +2124,7 @@ void FMcpNativeTransport::HandleToolsCall(
 			{
 				FString Name; FString ActionArg;
 				Arguments->TryGetStringField(TEXT("name"), Name);
+				Arguments->TryGetStringField(TEXT("action"), ActionArg);
 				FString CallToolName = Name, CallActionName;
 				if (!Name.Split(TEXT("."), &CallToolName, &CallActionName))
 				{
@@ -2046,6 +2139,15 @@ void FMcpNativeTransport::HandleToolsCall(
 						Forward->SetField(Pair.Key, Pair.Value);
 					}
 				}
+				// Also accept top-level action when name was tool-only.
+				if (CallActionName.IsEmpty())
+				{
+					Forward->TryGetStringField(TEXT("action"), CallActionName);
+					if (CallActionName.IsEmpty())
+					{
+						Forward->TryGetStringField(TEXT("subAction"), CallActionName);
+					}
+				}
 				if (!CallActionName.IsEmpty() && !Forward->HasField(TEXT("action")))
 				{
 					Forward->SetStringField(TEXT("action"), CallActionName);
@@ -2058,8 +2160,7 @@ void FMcpNativeTransport::HandleToolsCall(
 				}
 				ToolName = CallToolName;
 				Arguments = Forward;
-				CallActionName = Forward->GetStringField(TEXT("action"));
-				CallAction = CallActionName;
+				Forward->TryGetStringField(TEXT("action"), CallAction);
 				// fall through: normal tools/call validation + dispatch below
 			}
 		}

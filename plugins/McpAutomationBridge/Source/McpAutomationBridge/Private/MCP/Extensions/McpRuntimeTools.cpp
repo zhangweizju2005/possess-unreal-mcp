@@ -19,11 +19,14 @@
 #include "HAL/FileManager.h"
 #include "Misc/DateTime.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/PlatformMemory.h"
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "Dom/JsonObject.h"
+#include "InputCoreTypes.h"
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -35,6 +38,9 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
+#include "Kismet/GameplayStatics.h"
+#include "Settings/LevelEditorPlaySettings.h"
 #include "Components/LightComponentBase.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/StaticMeshActor.h"
@@ -52,6 +58,47 @@ namespace
 	{
 		static FCriticalSection Mutex;
 		return Mutex;
+	}
+
+	// Map names reach the console ("open <map>") and the game process command
+	// line, so only allow the characters a content path / map name can contain.
+	bool IsSafeMapName(const FString& Value)
+	{
+		if (Value.IsEmpty() || Value.Len() > 256 || Value.Contains(TEXT("//")) || Value.Contains(TEXT("..")))
+		{
+			return false;
+		}
+		for (const TCHAR C : Value)
+		{
+			if (!FChar::IsAlnum(C) && C != TEXT('_') && C != TEXT('/') &&
+				C != TEXT('.') && C != TEXT('-') && C != TEXT(':'))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Extra game-process args are concatenated into a bash script. Only accept
+	// -Flag / -Flag=Value tokens with a conservative charset and reject flags
+	// that execute arbitrary commands or console input.
+	bool IsSafeGameArg(const FString& Token)
+	{
+		if (!Token.StartsWith(TEXT("-")) || Token.Len() < 2 || Token.Len() > 128)
+		{
+			return false;
+		}
+		for (const TCHAR C : Token)
+		{
+			if (!FChar::IsAlnum(C) && C != TEXT('-') && C != TEXT('_') && C != TEXT('=') &&
+				C != TEXT('.') && C != TEXT('/') && C != TEXT(':') && C != TEXT('+'))
+			{
+				return false;
+			}
+		}
+		const FString Lower = Token.ToLower();
+		return !Lower.Contains(TEXT("exec")) && !Lower.Contains(TEXT("cmd")) &&
+			!Lower.Contains(TEXT("command"));
 	}
 
 	FString& LastScreenshotPath()
@@ -222,7 +269,10 @@ namespace McpRuntimeTools
 	static TSharedPtr<FJsonObject> MakeRuntimeSchema(TFunction<void(FMcpSchemaBuilder&)> Fn)
 	{
 		FMcpSchemaBuilder B;
-		Fn(B);
+		if (Fn)
+		{
+			Fn(B);
+		}
 		B.Required({TEXT("action")});
 		return B.Build();
 	}
@@ -528,6 +578,11 @@ namespace McpRuntimeTools
 				Players = FMath::Clamp(Players, 1, 4);
 				FRequestPlaySessionParams Params;
 				Params.WorldType = EPlaySessionWorldType::PlayInEditor;
+				// The PIE player count lives on ULevelEditorPlaySettings; the
+				// request uses the CDO unless an explicit instance is supplied.
+				ULevelEditorPlaySettings* PlaySettings = GetMutableDefault<ULevelEditorPlaySettings>();
+				PlaySettings->SetPlayNumberOfClients(Players);
+				Params.EditorPlaySettings = PlaySettings;
 				GEditor->RequestPlaySession(Params);
 				auto Data = MakeShared<FJsonObject>();
 				Data->SetNumberField(TEXT("players"), Players);
@@ -558,6 +613,407 @@ namespace McpRuntimeTools
 				auto Data = MakeShared<FJsonObject>();
 				Data->SetBoolField(TEXT("requested"), true);
 				return FMcpResult::Ok(Data, TEXT("PIE stop requested"));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("pie_actors"), TEXT("List actors in the active PIE world (name, class, location)."),
+			EMcpCallFlags::None,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.Integer(TEXT("limit"), TEXT("Max actors to return (default 50, max 500)."));
+				B.String(TEXT("classContains"), TEXT("Optional case-insensitive class-name filter."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+#if WITH_EDITOR
+				UWorld* World = GetPlayWorld();
+				if (!World)
+				{
+					return FMcpResult::Error(TEXT("PIE_NOT_RUNNING"), TEXT("No active PIE world"));
+				}
+				int32 Limit = 50;
+				Args->TryGetNumberField(TEXT("limit"), Limit);
+				Limit = FMath::Clamp(Limit, 1, 500);
+				FString ClassFilter;
+				Args->TryGetStringField(TEXT("classContains"), ClassFilter);
+				ClassFilter = ClassFilter.ToLower();
+				TArray<TSharedPtr<FJsonValue>> Arr;
+				int32 Total = 0;
+				for (TActorIterator<AActor> It(World); It; ++It)
+				{
+					AActor* Actor = *It;
+					if (!Actor) continue;
+					++Total;
+					const FString ClassName = Actor->GetClass() ? Actor->GetClass()->GetName() : FString();
+					if (!ClassFilter.IsEmpty() && !ClassName.ToLower().Contains(ClassFilter))
+					{
+						continue;
+					}
+					if (Arr.Num() >= Limit) continue;
+					auto O = MakeShared<FJsonObject>();
+					O->SetStringField(TEXT("name"), Actor->GetName());
+					O->SetStringField(TEXT("label"), Actor->GetActorLabel());
+					O->SetStringField(TEXT("class"), ClassName);
+					const FVector Loc = Actor->GetActorLocation();
+					TArray<TSharedPtr<FJsonValue>> LocArr;
+					LocArr.Add(MakeShared<FJsonValueNumber>(Loc.X));
+					LocArr.Add(MakeShared<FJsonValueNumber>(Loc.Y));
+					LocArr.Add(MakeShared<FJsonValueNumber>(Loc.Z));
+					O->SetArrayField(TEXT("location"), LocArr);
+					Arr.Add(MakeShared<FJsonValueObject>(O));
+				}
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetNumberField(TEXT("totalActors"), Total);
+				Data->SetArrayField(TEXT("actors"), Arr);
+				return FMcpResult::Ok(Data, FString::Printf(TEXT("%d PIE actors (returned %d)"), Total, Arr.Num()));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("pie_input"), TEXT("Send a key or axis input to the first PIE player controller (best-effort)."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("key"), TEXT("Key name (e.g. W, SpaceBar, LeftMouseButton)."));
+				B.String(TEXT("event"), TEXT("Input event: Pressed, Released (default Pressed)."));
+				B.Number(TEXT("axisValue"), TEXT("Axis value for axis-style input (default 1.0)."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+#if WITH_EDITOR
+				UWorld* World = GetPlayWorld();
+				if (!World)
+				{
+					return FMcpResult::Error(TEXT("PIE_NOT_RUNNING"), TEXT("No active PIE world"));
+				}
+				FString KeyName;
+				Args->TryGetStringField(TEXT("key"), KeyName);
+				if (KeyName.IsEmpty())
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("key is required"));
+				}
+				FString EventStr = TEXT("Pressed");
+				Args->TryGetStringField(TEXT("event"), EventStr);
+				double AxisValue = 1.0;
+				Args->TryGetNumberField(TEXT("axisValue"), AxisValue);
+
+				APlayerController* PC = World->GetFirstPlayerController();
+				if (!PC)
+				{
+					return FMcpResult::Error(TEXT("NO_PLAYER_CONTROLLER"), TEXT("No player controller in PIE world"));
+				}
+				const EInputEvent Event = EventStr.Equals(TEXT("Released"), ESearchCase::IgnoreCase) ? IE_Released : IE_Pressed;
+				const FKey Key(*KeyName);
+				if (!Key.IsValid())
+				{
+					return FMcpResult::Error(TEXT("INVALID_KEY"), FString::Printf(TEXT("Unknown key '%s'"), *KeyName));
+				}
+				// The FInputKeyParams overload is deprecated in 5.6+ in favour of
+				// FInputKeyEventArgs, which requires a viewport/device/timestamp
+				// that a headless PIE session may not have. Keep the working
+				// overload local to this call and silence the deprecation warning.
+				PRAGMA_DISABLE_DEPRECATION_WARNINGS
+				PC->InputKey(FInputKeyParams(Key, Event, static_cast<double>(AxisValue)));
+				PRAGMA_ENABLE_DEPRECATION_WARNINGS
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("key"), KeyName);
+				Data->SetStringField(TEXT("event"), Event == IE_Released ? TEXT("Released") : TEXT("Pressed"));
+				Data->SetNumberField(TEXT("axisValue"), AxisValue);
+				return FMcpResult::Ok(Data, TEXT("Input injected"));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("pie_travel"), TEXT("Travel/open a level in the active PIE world (console 'open <map>')."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("map"), TEXT("Map name or asset path to open."));
+				B.Required({TEXT("map")});
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+#if WITH_EDITOR
+				UWorld* World = GetPlayWorld();
+				if (!World)
+				{
+					return FMcpResult::Error(TEXT("PIE_NOT_RUNNING"), TEXT("No active PIE world"));
+				}
+				FString Map;
+				Args->TryGetStringField(TEXT("map"), Map);
+				if (Map.IsEmpty())
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"), TEXT("map is required"));
+				}
+				if (!IsSafeMapName(Map))
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+						TEXT("map may only contain letters, digits, '_', '/', '.', '-' and ':'"));
+				}
+				// OpenLevel instead of a console "open" command: no console
+				// parser, no chance of a map name carrying extra commands.
+				UGameplayStatics::OpenLevel(World, FName(*Map));
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("map"), Map);
+				return FMcpResult::Ok(Data, FString::Printf(TEXT("Travel requested to '%s'"), *Map));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("pie_walk_to"), TEXT("Move the first PIE pawn toward a world location by teleporting/setting location (best-effort, no nav dependency)."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.Number(TEXT("x"), TEXT("Target X."));
+				B.Number(TEXT("y"), TEXT("Target Y."));
+				B.Number(TEXT("z"), TEXT("Target Z."));
+				B.Bool(TEXT("teleport"), TEXT("Teleport directly (default true)."));
+				B.Required({TEXT("x"), TEXT("y"), TEXT("z")});
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+#if WITH_EDITOR
+				UWorld* World = GetPlayWorld();
+				if (!World)
+				{
+					return FMcpResult::Error(TEXT("PIE_NOT_RUNNING"), TEXT("No active PIE world"));
+				}
+				APlayerController* PC = World->GetFirstPlayerController();
+				APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+				if (!Pawn)
+				{
+					return FMcpResult::Error(TEXT("NO_PAWN"), TEXT("No player pawn in PIE world"));
+				}
+				double X = 0, Y = 0, Z = 0;
+				Args->TryGetNumberField(TEXT("x"), X);
+				Args->TryGetNumberField(TEXT("y"), Y);
+				Args->TryGetNumberField(TEXT("z"), Z);
+				bool bTeleport = true;
+				Args->TryGetBoolField(TEXT("teleport"), bTeleport);
+				const FVector Target(static_cast<float>(X), static_cast<float>(Y), static_cast<float>(Z));
+				const bool bMoved = Pawn->SetActorLocation(Target, false, nullptr, bTeleport ? ETeleportType::TeleportPhysics : ETeleportType::None);
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetBoolField(TEXT("moved"), bMoved);
+				TArray<TSharedPtr<FJsonValue>> Loc;
+				Loc.Add(MakeShared<FJsonValueNumber>(Target.X)); Loc.Add(MakeShared<FJsonValueNumber>(Target.Y)); Loc.Add(MakeShared<FJsonValueNumber>(Target.Z));
+				Data->SetArrayField(TEXT("target"), Loc);
+				return FMcpResult::Ok(Data, bMoved ? TEXT("Pawn moved") : TEXT("Pawn move requested but SetActorLocation returned false"));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		// --- game run (standalone -game process) ---
+		struct FGameRunState { FString RunId; FString Status = TEXT("none"); int32 Pid = 0; FString LogPath; double StartedAt = 0.0; };
+		static FGameRunState GGameRun;
+
+		Register(TEXT("game_run"), TEXT("Launch the project as a standalone -game process (detached). Use game_run_status to poll."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("map"), TEXT("Optional map to open (also accepts asset paths)."));
+				B.String(TEXT("additionalArgs"), TEXT("Extra command-line args as whitespace-separated -Flag / -Flag=Value tokens; exec/cmd flags are rejected."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+#if WITH_EDITOR
+				const FString EditorExe = FPaths::ConvertRelativePathToFull(FPaths::EngineDir() / TEXT("Binaries/Linux/UnrealEditor"));
+				const FString ProjectPath = FPaths::GetProjectFilePath();
+				if (!IFileManager::Get().FileExists(*EditorExe))
+				{
+					return FMcpResult::Error(TEXT("EDITOR_NOT_FOUND"), FString::Printf(TEXT("Editor binary not found: %s"), *EditorExe));
+				}
+				FString Map, Extra;
+				Args->TryGetStringField(TEXT("map"), Map);
+				Args->TryGetStringField(TEXT("additionalArgs"), Extra);
+				if (!Map.IsEmpty() && !IsSafeMapName(Map))
+				{
+					return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+						TEXT("map may only contain letters, digits, '_', '/', '.', '-' and ':'"));
+				}
+				TArray<FString> ExtraTokens;
+				Extra.ParseIntoArrayWS(ExtraTokens);
+				for (const FString& Token : ExtraTokens)
+				{
+					if (!IsSafeGameArg(Token))
+					{
+						return FMcpResult::Error(TEXT("INVALID_ARGUMENT"),
+							FString::Printf(TEXT("unsafe additionalArgs token '%s' (only -Flag / -Flag=Value with a conservative charset; command/exec flags are rejected)"), *Token));
+					}
+				}
+				const FString SafeExtra = FString::Join(ExtraTokens, TEXT(" "));
+				const FString RunId = FString::Printf(TEXT("gamerun_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(10));
+				const FString LogDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("McpGameRuns"));
+				IFileManager::Get().MakeDirectory(*LogDir, true);
+				const FString LogPath = LogDir / FString::Printf(TEXT("%s.log"), *RunId);
+				FString CmdArgs = FString::Printf(TEXT("\"%s\" %s -game -windowed -ResX=1280 -ResY=720 -log"), *ProjectPath, *Map);
+				if (!SafeExtra.IsEmpty()) { CmdArgs += TEXT(" "); CmdArgs += SafeExtra; }
+				const FString ScriptPath = LogPath + TEXT(".sh");
+				const FString Script = FString::Printf(TEXT("#!/bin/bash\nnohup \"%s\" %s > \"%s\" 2>&1 & echo $! > \"%s.pid\"\n"),
+					*EditorExe, *CmdArgs, *LogPath, *LogPath);
+				FFileHelper::SaveStringToFile(Script, *ScriptPath);
+				uint32 Pid = 0;
+				FProcHandle Proc = FPlatformProcess::CreateProc(TEXT("/bin/bash"), *FString::Printf(TEXT("\"%s\""), *ScriptPath), true, false, false, &Pid, 0, nullptr, nullptr);
+				if (Proc.IsValid()) { FPlatformProcess::CloseProc(Proc); }
+				// Read pid file best-effort.
+				int32 GamePid = 0;
+				FString PidText;
+				FPlatformProcess::Sleep(0.2f);
+				if (FFileHelper::LoadFileToString(PidText, *(LogPath + TEXT(".pid")))) { GamePid = FCString::Atoi(*PidText.TrimStartAndEnd()); }
+				FScopeLock Lock(&RuntimeMutex());
+				GGameRun = {RunId, TEXT("running"), GamePid, LogPath, FPlatformTime::Seconds()};
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("runId"), RunId);
+				Data->SetStringField(TEXT("status"), TEXT("running"));
+				Data->SetNumberField(TEXT("pid"), GamePid);
+				Data->SetStringField(TEXT("logPath"), LogPath);
+				return FMcpResult::Ok(Data, TEXT("Game process launched"));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("game_run_status"), TEXT("Report status of the last runtime.game_run process."),
+			EMcpCallFlags::None, nullptr,
+			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
+			{
+#if WITH_EDITOR
+				FScopeLock Lock(&RuntimeMutex());
+				auto Data = MakeShared<FJsonObject>();
+				if (GGameRun.RunId.IsEmpty())
+				{
+					Data->SetStringField(TEXT("status"), TEXT("no_runs"));
+					return FMcpResult::Ok(Data, TEXT("No game run started"));
+				}
+				bool bProcessAlive = false;
+				if (GGameRun.Pid > 0)
+				{
+					// Check /proc/<pid> as a portable Linux liveness probe.
+					bProcessAlive = IFileManager::Get().DirectoryExists(*FString::Printf(TEXT("/proc/%d"), GGameRun.Pid));
+				}
+				// /proc can outlive the game (zombie) or be reused by another
+				// process; the game log's shutdown/startup markers disambiguate.
+				bool bLogSaysExited = false;
+				bool bLogSaysReady = false;
+				FString LogText;
+				if (!GGameRun.LogPath.IsEmpty() &&
+					FFileHelper::LoadFileToString(LogText, *GGameRun.LogPath))
+				{
+					bLogSaysExited = LogText.Contains(TEXT("LogExit: Exiting.")) ||
+						LogText.Contains(TEXT("LogExit: Prepared")) ||
+						LogText.Contains(TEXT("Game Engine Shutdown"));
+					bLogSaysReady = LogText.Contains(TEXT("LogInit: Display: Game Engine Initialized.")) ||
+						LogText.Contains(TEXT("LogGlobalStatus: LoadMap Load map complete")) ||
+						LogText.Contains(TEXT("LogWorld: Bringing World"));
+				}
+				const bool bRunning = bProcessAlive && !bLogSaysExited;
+				GGameRun.Status = bRunning ? TEXT("running") : TEXT("exited");
+				Data->SetStringField(TEXT("runId"), GGameRun.RunId);
+				Data->SetStringField(TEXT("status"), GGameRun.Status);
+				Data->SetNumberField(TEXT("pid"), GGameRun.Pid);
+				Data->SetStringField(TEXT("logPath"), GGameRun.LogPath);
+				Data->SetBoolField(TEXT("processAlive"), bProcessAlive);
+				Data->SetBoolField(TEXT("logSaysExited"), bLogSaysExited);
+				Data->SetBoolField(TEXT("logSaysReady"), bLogSaysReady);
+				Data->SetNumberField(TEXT("uptimeSeconds"), FPlatformTime::Seconds() - GGameRun.StartedAt);
+				return FMcpResult::Ok(Data, TEXT("game run status"));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		// --- perf ---
+		Register(TEXT("perf_capture"), TEXT("Capture a lightweight performance snapshot (frame time, memory, PIE state)."),
+			EMcpCallFlags::None,
+			[](FMcpSchemaBuilder&) {},
+			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
+			{
+#if WITH_EDITOR
+				auto Data = MakeShared<FJsonObject>();
+				const FPlatformMemoryStats Mem = FPlatformMemory::GetStats();
+				Data->SetNumberField(TEXT("physicalUsedMB"), static_cast<double>(Mem.UsedPhysical) / (1024.0 * 1024.0));
+				Data->SetNumberField(TEXT("physicalAvailMB"), static_cast<double>(Mem.AvailablePhysical) / (1024.0 * 1024.0));
+				Data->SetNumberField(TEXT("processUsedMB"), static_cast<double>(FPlatformMemory::GetMemoryUsedFast()) / (1024.0 * 1024.0));
+				Data->SetNumberField(TEXT("frameNumber"), static_cast<double>(GFrameCounter));
+				Data->SetNumberField(TEXT("deltaSeconds"), FApp::GetDeltaTime());
+				Data->SetNumberField(TEXT("fps"), FApp::GetDeltaTime() > 0.0 ? 1.0 / FApp::GetDeltaTime() : 0.0);
+				Data->SetBoolField(TEXT("isPIE"), GEditor && GEditor->IsPlaySessionInProgress());
+				return FMcpResult::Ok(Data, TEXT("Performance snapshot captured"));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("perf_scene"), TEXT("Capture a scene/actor-count performance summary for the active editor or PIE world."),
+			EMcpCallFlags::None,
+			[](FMcpSchemaBuilder&) {},
+			[](const TSharedPtr<FJsonObject>&) -> FMcpResult
+			{
+#if WITH_EDITOR
+				UWorld* World = GetPlayWorld();
+				if (!World) { World = GetEditorWorld(); }
+				if (!World)
+				{
+					return FMcpResult::Error(TEXT("WORLD_NOT_FOUND"), TEXT("No world available"));
+				}
+				int32 Actors = 0, ComponentsWithTick = 0;
+				for (TActorIterator<AActor> It(World); It; ++It)
+				{
+					AActor* Actor = *It;
+					if (!Actor) continue;
+					++Actors;
+					TArray<UActorComponent*> Components;
+					Actor->GetComponents(Components);
+					for (UActorComponent* C : Components)
+					{
+						if (C && C->IsComponentTickEnabled()) ++ComponentsWithTick;
+					}
+				}
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("world"), World->GetName());
+				Data->SetNumberField(TEXT("actors"), Actors);
+				Data->SetNumberField(TEXT("tickingComponents"), ComponentsWithTick);
+				Data->SetBoolField(TEXT("isPIE"), World->IsPlayInEditor());
+				return FMcpResult::Ok(Data, FString::Printf(TEXT("Scene perf summary: %d actors"), Actors));
+#else
+				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
+#endif
+			});
+
+		Register(TEXT("perf_gpu_profile"), TEXT("Trigger a GPU profile capture command (best-effort; availability depends on platform/RHI)."),
+			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
+			[](FMcpSchemaBuilder& B)
+			{
+				B.String(TEXT("command"), TEXT("Console command to run (default 'profilegpu')."));
+			},
+			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
+			{
+#if WITH_EDITOR
+				FString Command = TEXT("profilegpu");
+				Args->TryGetStringField(TEXT("command"), Command);
+				if (Command.IsEmpty()) { Command = TEXT("profilegpu"); }
+				// Safety: only allow known profiling commands.
+				const FString Lower = Command.ToLower();
+				const bool bAllowed = Lower == TEXT("profilegpu") || Lower == TEXT("stat gpu") || Lower == TEXT("stat unit") || Lower == TEXT("stat scenerendering");
+				if (!bAllowed)
+				{
+					return FMcpResult::Error(TEXT("COMMAND_NOT_ALLOWED"),
+						TEXT("Only profilegpu/stat gpu/stat unit/stat scenerendering are allowed"));
+				}
+				UWorld* World = GetEditorWorld();
+				if (GEngine && World)
+				{
+					GEngine->Exec(World, *Command);
+				}
+				auto Data = MakeShared<FJsonObject>();
+				Data->SetStringField(TEXT("command"), Command);
+				Data->SetBoolField(TEXT("issued"), GEngine != nullptr);
+				return FMcpResult::Ok(Data, FString::Printf(TEXT("Issued '%s'"), *Command));
 #else
 				return FMcpResult::Error(TEXT("NOT_IMPLEMENTED"), TEXT("runtime tools require an editor build"));
 #endif
