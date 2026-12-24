@@ -2,6 +2,7 @@
 
 Measured on DGX Spark (GB10, aarch64, Ubuntu 24.04.5, UE 5.8.4 dgx-spark-arm64).
 Post-review closure pass: 2026-12-23 (tool counts, automation tests and live MCP suites re-verified after the P0/P1 fixes; byte sizes are the prior baseline for the unchanged default contract).
+Feature parity pass: 2026-12-24 (runtime 25 actions, enable_toolset pack expansion, contract_selftest, vector suites; measured live on the rebuilt editor).
 
 ## tools/list payload sizes (port 3123, live editor)
 
@@ -99,3 +100,29 @@ Counts re-verified live 2026-12-23 (`all=22`, `core=11`, `compact=26`, `ext=6`);
 - plugin-only UBT incremental build after a small source edit: ~12 s
   (`Build.sh -NoUBA -MaxParallelActions=20`).
 - editor headless boot to MCP listener: ~40-50 s.
+
+## 2026-12-24 feature parity pass (enginewright/UEAgent gaps)
+
+- UBT incremental build: `Result: Succeeded` (~14 s).
+- Boot: `Action routing validation passed (22 canonical tools, 22 routing entries, 1040 published actions each backed by exactly one FMcpCall class)`; no assertion.
+- `tests/contracts/run_vectors.py --live`: PASS — 3 JSON vector suites
+  (`refuse_vectors.json`, `registry_vectors.json`, `readback_vectors.json`),
+  live `describe_tool` registry checks, refusal replay, and
+  `system_control.contract_selftest` (11/11 checks).
+- `tests/py/run_all.py --with-editor`: PASS (offline + schema snapshot + smoke +
+  protocol + WS-5 middleware + runtime).
+- `tests/runtime/test_runtime_tools.py` (headless): 22 PASS, covering
+  `ui_input_audit`, `level_audit`, `ui_key`, `ui_click` (unknown button),
+  `widget_render` (clean RHI refusal under `-nullrhi`), `text_overflow_audit`,
+  `savegame_set` create/update/refusal + `savegame_get`, and `image_compare`.
+- Live `savegame_set` create/update/readback verified against slot
+  `McpRuntimeTestSlot` using the plugin's runtime test SaveGame class
+  (`/Script/McpAutomationBridge.McpRuntimeTestSaveGame`).
+- `enable_toolset`: unknown domain/pack rejected; domain+pack rejected; pack
+  `play` expands to `runtime`.
+- `Automation RunTests` filter `Mcp`: Possess-owned tests 14/14 PASS. (The other
+  39 engine `AI.ModelContextProtocol` tests need a live HTTP server and fail
+  under this `-nullrhi` run; they are not a Possess regression.)
+- GUI-only actions (`widget_render` with real RHI, `text_overflow_audit`
+  measurement under Slate layout, `ui_click` on a real button) are covered by
+  the clean-refusal/structure paths here; full RHI rendering needs a GUI run.

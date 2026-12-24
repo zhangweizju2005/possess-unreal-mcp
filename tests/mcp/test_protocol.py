@@ -93,6 +93,21 @@ def main() -> int:
     r = c.call_tool("enable_toolset", {"domain": "manage_audio"})
     check(not r.get("isError"), "enable_toolset accepts a domain")
 
+    r = c.call_tool("enable_toolset", {"domain": "no_such_domain_zzz"})
+    check(bool(r.get("isError")), "enable_toolset rejects an unknown domain")
+
+    r = c.call_tool("enable_toolset", {"pack": "no_such_pack_zzz"})
+    check(bool(r.get("isError")), "enable_toolset rejects an unknown pack")
+
+    r = c.call_tool("enable_toolset", {"domain": "manage_audio", "pack": "play"})
+    check(bool(r.get("isError")), "enable_toolset rejects domain+pack together")
+
+    r = c.call_tool("enable_toolset", {"pack": "play"})
+    payload = parse_tool_payload(r)
+    data = payload.get("data", {}) if isinstance(payload, dict) else {}
+    check(not r.get("isError") and "runtime" in data.get("enabledDomains", []),
+          "enable_toolset pack 'play' expands to runtime")
+
     # 4) prompts/resources
     resources = c.request("resources/list").get("result", {}).get("resources", [])
     check(any(r.get("uri") == "possess://guide" for r in resources), "resources/list exposes possess://guide")

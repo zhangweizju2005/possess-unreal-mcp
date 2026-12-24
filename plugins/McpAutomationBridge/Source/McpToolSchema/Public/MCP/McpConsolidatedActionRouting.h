@@ -440,7 +440,8 @@ inline const TArray<FString>& SystemControlCore()
 		TEXT("lumen_update_scene"), TEXT("set_cvar"),
 		TEXT("get_project_settings"),
 		TEXT("set_project_setting"), TEXT("execute_python"),
-		TEXT("live_coding_compile"), TEXT("batch")
+		TEXT("live_coding_compile"), TEXT("batch"),
+		TEXT("contract_selftest")
 	};
 	return Actions;
 }

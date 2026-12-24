@@ -1,0 +1,61 @@
+{
+  "description": "Policy / precondition refusal contracts (mirror of UEAgent Resources/ContractTests/refuse_vectors.json). Offline validation checks the golden schema; --live replays them against the editor.",
+  "cases": [
+    {
+      "name": "precondition.intRange",
+      "tool": "system_control",
+      "action": "run_tests",
+      "params": {"maxTests": 9999},
+      "expect": {"isError": true, "errorCode": "PRECONDITION_FAILED", "reason": "integer_out_of_range"}
+    },
+    {
+      "name": "precondition.nameLike",
+      "tool": "manage_asset",
+      "action": "create_material",
+      "params": {"name": "A_REPEAT_1000", "path": "/Game/Materials"},
+      "expect": {"isError": true, "errorCode": "PRECONDITION_FAILED", "reason": "name_too_long"}
+    },
+    {
+      "name": "precondition.doubleSlash",
+      "tool": "manage_asset",
+      "action": "create_material",
+      "params": {"name": "M_Probe", "path": "/Game//Bad"},
+      "expect": {"isError": true, "errorCode": "PRECONDITION_FAILED", "reason": "double_slash_path"}
+    },
+    {
+      "name": "precondition.nullRequired",
+      "tool": "control_actor",
+      "action": "set_transform",
+      "params": {"actorName": null},
+      "expect": {"isError": true, "errorCode": "PRECONDITION_FAILED", "reason": "null_required_param"}
+    },
+    {
+      "name": "hardening.runUbtUnsafeTarget",
+      "tool": "manage_code",
+      "action": "run_ubt",
+      "params": {"target": "Bad/Target"},
+      "expect": {"isError": true, "errorCode": "INVALID_ARGUMENT"}
+    },
+    {
+      "name": "hardening.applyPatchOutsideRoot",
+      "tool": "manage_code",
+      "action": "apply_patch",
+      "params": {"path": "/etc/hostname"},
+      "expect": {"isError": true, "errorCode": "PATH_NOT_ALLOWED"}
+    },
+    {
+      "name": "runtime.gameRunUnsafeArg",
+      "tool": "runtime",
+      "action": "game_run",
+      "params": {"additionalArgs": "-ExecCmds=quit"},
+      "expect": {"isError": true, "errorCode": "INVALID_ARGUMENT"}
+    },
+    {
+      "name": "runtime.pieInputMissingKey",
+      "tool": "runtime",
+      "action": "pie_input",
+      "params": {},
+      "expect": {"isError": true, "errorCode": "MISSING_REQUIRED"}
+    }
+  ]
+}

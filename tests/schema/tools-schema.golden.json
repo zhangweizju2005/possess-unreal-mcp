@@ -10136,6 +10136,7 @@
             "execute_python",
             "live_coding_compile",
             "batch",
+            "contract_selftest",
             "start_profiling",
             "stop_profiling",
             "get_perf_stats",
@@ -10285,6 +10286,10 @@
         },
         "forceRecompile": {
           "description": "optimize_shaders: recompile all shaders regardless of mode.",
+          "type": "boolean"
+        },
+        "includeDecls": {
+          "description": "contract_selftest: include the full per-action decl table (larger payload; default false).",
           "type": "boolean"
         },
         "instancing": {

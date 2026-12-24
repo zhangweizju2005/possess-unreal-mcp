@@ -63,7 +63,11 @@ def main() -> int:
     def payload_data(result):
         env = parse_tool_payload(result)
         if isinstance(env, dict) and isinstance(env.get("data"), dict):
-            return env["data"]
+            merged = dict(env["data"])
+            for key in ("errorCode", "policyVerdict"):
+                if key in env and key not in merged:
+                    merged[key] = env[key]
+            return merged
         return env if isinstance(env, dict) else {}
 
     data = payload_data(r)
@@ -89,6 +93,69 @@ def main() -> int:
     r = c.call_tool("runtime", {"action": "perf_scene"})
     p = payload_data(r)
     check(not r.get("isError") and "actors" in p, "runtime.perf_scene returns a scene summary")
+
+    # --- Enginewright/UEAgent-parity audit tools ---
+    r = c.call_tool("runtime", {"action": "ui_input_audit"})
+    p = payload_data(r)
+    check(not r.get("isError") and "actionMappings" in p and "bindings" in p,
+          "runtime.ui_input_audit returns input mapping summary")
+
+    r = c.call_tool("runtime", {"action": "level_audit", "maxList": 5})
+    p = payload_data(r)
+    check(not r.get("isError") and "actorsScanned" in p and "hidden" in p,
+          "runtime.level_audit returns actor audit groups")
+
+    r = c.call_tool("runtime", {"action": "ui_key", "key": "Enter"})
+    p = payload_data(r)
+    check(not r.get("isError") and p.get("key") == "Enter", "runtime.ui_key dispatches a Slate key event")
+
+    r = c.call_tool("runtime", {"action": "ui_click", "button": "NoSuchButton_ZZZ"})
+    p = payload_data(r)
+    check(bool(r.get("isError")) and p.get("errorCode") == "BUTTON_NOT_FOUND",
+          "runtime.ui_click reports unknown button cleanly")
+
+    r = c.call_tool("runtime", {"action": "widget_render", "path": "/Game/UI/WBP_ZZZ"})
+    p = payload_data(r)
+    check(bool(r.get("isError")) and p.get("errorCode") in ("RHI_UNAVAILABLE", "ASSET_NOT_FOUND"),
+          "runtime.widget_render refuses cleanly (no asset / nullrhi)")
+
+    r = c.call_tool("runtime", {"action": "text_overflow_audit", "path": "/Game/Nope/WBP_ZZZ"})
+    p = payload_data(r)
+    check(bool(r.get("isError")) and p.get("errorCode") in ("ASSET_NOT_FOUND", "NO_LEVEL"),
+          "runtime.text_overflow_audit reports unknown widget")
+
+    # savegame lifecycle in a throwaway slot created from the plugin test class.
+    # Unique name so the "created" path is exercised on repeated runs.
+    slot = f"McpRuntimeTestSlot_{int(time.time())}"
+    r = c.call_tool("runtime", {"action": "savegame_set", "slot": slot,
+                                "class": "/Script/McpAutomationBridge.McpRuntimeTestSaveGame",
+                                "values": {"Level": 7, "Label": "hello", "bCompleted": True}})
+    p = payload_data(r)
+    check(not r.get("isError") and p.get("created") is True and p.get("values", {}).get("Level") == 7,
+          "runtime.savegame_set creates a slot and verifies readback")
+
+    r = c.call_tool("runtime", {"action": "savegame_get", "slot": slot})
+    p = payload_data(r)
+    check(not r.get("isError") and p.get("values", {}).get("Label") == "hello",
+          "runtime.savegame_get reads the slot fields back")
+
+    r = c.call_tool("runtime", {"action": "savegame_set", "slot": slot, "values": {"Level": 42}})
+    p = payload_data(r)
+    check(not r.get("isError") and p.get("values", {}).get("Level") == 42 and p.get("values", {}).get("Label") == "hello",
+          "runtime.savegame_set updates one field and keeps the rest")
+
+    r = c.call_tool("runtime", {"action": "savegame_set", "slot": slot, "values": {"NoSuchField_ZZZ": 1}})
+    p = payload_data(r)
+    check(bool(r.get("isError")) and p.get("errorCode") == "INVALID_VALUES",
+          "runtime.savegame_set rejects an unknown UPROPERTY without writing")
+
+    # image_compare: a screenshot against itself is identical.
+    shot = data.get("path")
+    if shot and pathlib.Path(shot).exists():
+        r = c.call_tool("runtime", {"action": "image_compare", "a": shot, "b": shot})
+        p = payload_data(r)
+        check(not r.get("isError") and p.get("identical") is True,
+              "runtime.image_compare reports identical for the same PNG")
 
     if args.with_pie:
         r = c.call_tool("runtime", {"action": "pie_start", "players": 1})

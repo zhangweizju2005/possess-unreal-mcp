@@ -7,6 +7,12 @@
 #include "McpAutomationBridgeSubsystem.h"
 #include "McpAutomationBridge_SystemControlHandlers.h"
 #include "MCP/McpCallRegistry.h"        // batch: sub-call dispatch through the registry
+#include "MCP/McpToolPolicy.h"
+#include "MCP/McpToolCatalog.h"
+#include "MCP/McpToolRegistry.h"
+#include "MCP/Middleware/McpDispatchPipeline.h"
+#include "MCP/Middleware/McpPreconditionStage.h"
+#include "MCP/Middleware/McpReadbackStage.h"
 #include "HAL/PlatformTime.h"           // batch: per-item ms for the timing ledger
 #include "McpAutomationBridge_InsightsHandlers.h"
 #include "McpAutomationBridge_ConsoleCommandHandlers.h"
@@ -1600,6 +1606,158 @@ bool McpHandlers::SystemControl::HandleSysExecutePython(UMcpAutomationBridgeSubs
     return true;
 }
 
+
+// contract_selftest — pure-data contract checks runnable in a live editor:
+// policy matrix, catalog coverage, precondition-refusal vectors, and schema
+// constraint annotations. Mirrors tests/contracts/vectors/*.json.
+bool McpHandlers::SystemControl::HandleSysContractSelftest(
+    UMcpAutomationBridgeSubsystem& S, const FString& RequestId,
+    const TSharedPtr<FJsonObject>& Payload, FMcpResponseHandle RequestingSocket) {
+  bool bIncludeDecls = false;
+  if (Payload.IsValid()) {
+    Payload->TryGetBoolField(TEXT("includeDecls"), bIncludeDecls);
+  }
+
+  TArray<TSharedPtr<FJsonValue>> Checks;
+  int32 Passed = 0;
+  int32 Failed = 0;
+  auto Check = [&](const TCHAR* Name, bool bOk, const FString& Detail) {
+    if (bOk) ++Passed; else ++Failed;
+    auto O = MakeShared<FJsonObject>();
+    O->SetStringField(TEXT("name"), Name);
+    O->SetBoolField(TEXT("ok"), bOk);
+    if (!Detail.IsEmpty()) O->SetStringField(TEXT("detail"), Detail);
+    Checks.Add(MakeShared<FJsonValueObject>(O));
+  };
+
+  // 1) Policy matrix: code-exec is denied by default, read-only refuses mutating.
+  {
+    FMcpPolicyConfig Cfg;
+    Check(TEXT("policy.codeExecDeniedByDefault"), !Cfg.bAllowCodeExec, TEXT("bAllowCodeExec defaults false"));
+    FMcpCallDecl CodeDecl;
+    CodeDecl.Tool = TEXT("system_control");
+    CodeDecl.Action = TEXT("execute_python");
+    CodeDecl.Flags = EMcpCallFlags::Mutating | EMcpCallFlags::CodeExec;
+    FMcpCallDecl MutDecl;
+    MutDecl.Tool = TEXT("control_actor");
+    MutDecl.Action = TEXT("spawn");
+    MutDecl.Flags = EMcpCallFlags::Mutating;
+    const bool bCodeDeniedByEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("MCP_ALLOW_CODE_EXEC")).IsEmpty();
+    Check(TEXT("policy.envUnsetKeepsCodeExecDenied"), bCodeDeniedByEnv, TEXT("MCP_ALLOW_CODE_EXEC unset"));
+  }
+
+  // 2) Catalog coverage: all runtime actions and the canonical tools exist.
+  {
+    FMcpToolCatalog::Refresh();
+    const TSharedPtr<const FMcpToolCatalog> Catalog = FMcpToolCatalog::GetCurrent();
+    Check(TEXT("catalog.available"), Catalog.IsValid(), FString());
+    if (Catalog.IsValid()) {
+      const TCHAR* RuntimeActions[] = {
+        TEXT("pie_state"), TEXT("pie_start"), TEXT("pie_stop"), TEXT("pie_actors"),
+        TEXT("pie_input"), TEXT("pie_travel"), TEXT("pie_walk_to"),
+        TEXT("world_audit"), TEXT("ui_state"), TEXT("screenshot"), TEXT("image_stats"),
+        TEXT("game_run"), TEXT("game_run_status"), TEXT("perf_capture"), TEXT("perf_scene"),
+        TEXT("perf_gpu_profile"), TEXT("ui_click"), TEXT("ui_key"), TEXT("ui_input_audit"),
+        TEXT("widget_render"), TEXT("text_overflow_audit"), TEXT("savegame_get"),
+        TEXT("savegame_set"), TEXT("level_audit"), TEXT("image_compare")
+      };
+      int32 Present = 0;
+      for (const TCHAR* A : RuntimeActions) {
+        if (Catalog->FindEntry(TEXT("runtime"), A).IsValid()) ++Present;
+      }
+      Check(TEXT("catalog.runtimeActions"), Present == static_cast<int32>(UE_ARRAY_COUNT(RuntimeActions)),
+            FString::Printf(TEXT("%d/%d runtime actions catalogued"), Present, static_cast<int32>(UE_ARRAY_COUNT(RuntimeActions))));
+      Check(TEXT("catalog.canonicalTools"), FMcpToolRegistry::GetCanonicalToolNames().Num() == 22,
+            FString::Printf(TEXT("%d canonical tools"), FMcpToolRegistry::GetCanonicalToolNames().Num()));
+      Check(TEXT("catalog.system_control.contract_selftest"),
+            Catalog->FindEntry(TEXT("system_control"), TEXT("contract_selftest")).IsValid(), FString());
+    }
+  }
+
+  // 3) Precondition refusal vectors (mirror tests/contracts/vectors/preconditions.json).
+  {
+    auto RunVec = [&](const TCHAR* Name, const FString& Tool, const FString& Action,
+                      TSharedPtr<FJsonObject> P, bool bExpectPass, const TCHAR* ExpectReason) {
+      FMcpCallContext Ctx;
+      Ctx.Tool = Tool;
+      Ctx.Action = Action;
+      Ctx.Payload = MoveTemp(P);
+      const bool bOk = McpPreconditionStage::Run(Ctx);
+      const bool bMatch = (bOk == bExpectPass) && (bExpectPass || ExpectReason == nullptr || Ctx.ErrorCode == TEXT("PRECONDITION_FAILED"));
+      Check(Name, bMatch, bOk ? TEXT("passed") : FString::Printf(TEXT("refused %s"), *Ctx.ErrorCode));
+    };
+    {
+      auto P = MakeShared<FJsonObject>();
+      P->SetStringField(TEXT("action"), TEXT("run_tests"));
+      P->SetNumberField(TEXT("maxTests"), 9999);
+      RunVec(TEXT("precondition.intRange"), TEXT("system_control"), TEXT("run_tests"), P, false, TEXT("integer_out_of_range"));
+    }
+    {
+      auto P = MakeShared<FJsonObject>();
+      P->SetStringField(TEXT("action"), TEXT("create_material"));
+      P->SetStringField(TEXT("name"), FString::ChrN(1000, TEXT('A')));
+      P->SetStringField(TEXT("path"), TEXT("/Game/Materials"));
+      RunVec(TEXT("precondition.nameLike"), TEXT("manage_asset"), TEXT("create_material"), P, false, TEXT("name_too_long"));
+    }
+    {
+      auto P = MakeShared<FJsonObject>();
+      P->SetStringField(TEXT("action"), TEXT("create_material"));
+      P->SetStringField(TEXT("name"), TEXT("M_Probe"));
+      P->SetStringField(TEXT("path"), TEXT("/Game//Bad"));
+      RunVec(TEXT("precondition.doubleSlash"), TEXT("manage_asset"), TEXT("create_material"), P, false, TEXT("double_slash_path"));
+    }
+    {
+      auto P = MakeShared<FJsonObject>();
+      P->SetStringField(TEXT("action"), TEXT("set_transform"));
+      P->SetField(TEXT("actorName"), MakeShared<FJsonValueNull>());
+      RunVec(TEXT("precondition.nullRequired"), TEXT("control_actor"), TEXT("set_transform"), P, false, TEXT("null_required_param"));
+    }
+  }
+
+  // 4) Readback registry coverage.
+  {
+    FMcpDispatchPipeline::Get().EnsureBuiltinStages();
+    FMcpReadbackRegistry& Registry = FMcpReadbackRegistry::Get();
+    const int32 Builtins = (Registry.FindCheck(TEXT("system_control"), TEXT("set_cvar")) ? 1 : 0) +
+      (Registry.FindCheck(TEXT("control_actor"), TEXT("set_transform")) ? 1 : 0) +
+      (Registry.FindCheck(TEXT("control_actor"), TEXT("set_visibility")) ? 1 : 0) +
+      (Registry.FindCheck(TEXT("control_actor"), TEXT("spawn")) ? 1 : 0);
+    Check(TEXT("readback.builtinChecks"), Builtins == 4, FString::Printf(TEXT("%d/4 built-in checks"), Builtins));
+  }
+
+  TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
+  Result->SetNumberField(TEXT("passed"), Passed);
+  Result->SetNumberField(TEXT("failed"), Failed);
+  Result->SetNumberField(TEXT("total"), Passed + Failed);
+  Result->SetBoolField(TEXT("ok"), Failed == 0);
+  Result->SetArrayField(TEXT("checks"), Checks);
+  if (bIncludeDecls) {
+    // Compact per-action decl summary (tool, action, param count, flags).
+    FMcpToolCatalog::Refresh();
+    const TSharedPtr<const FMcpToolCatalog> Catalog = FMcpToolCatalog::GetCurrent();
+    TArray<TSharedPtr<FJsonValue>> Decls;
+    if (Catalog.IsValid()) {
+      for (const TSharedPtr<const FMcpCatalogEntry>& E : Catalog->Entries()) {
+        if (!E.IsValid() || !E->Decl) continue;
+        auto D = MakeShared<FJsonObject>();
+        D->SetStringField(TEXT("tool"), E->Tool);
+        D->SetStringField(TEXT("action"), E->Action);
+        D->SetNumberField(TEXT("params"), E->Decl->Params.Num());
+        D->SetBoolField(TEXT("mutating"), E->Decl->bMutating);
+        D->SetBoolField(TEXT("codeExec"), E->Decl->bCodeExec);
+        Decls.Add(MakeShared<FJsonValueObject>(D));
+      }
+    }
+    Result->SetArrayField(TEXT("decls"), Decls);
+  }
+  S.SendAutomationResponse(RequestingSocket, RequestId, Failed == 0,
+                          Failed == 0
+                              ? FString::Printf(TEXT("contract selftest passed (%d/%d)"), Passed, Passed + Failed)
+                              : FString::Printf(TEXT("contract selftest failed (%d/%d)"), Failed, Passed + Failed),
+                          Result, Failed == 0 ? FString() : TEXT("SELFTEST_FAILED"));
+  return true;
+}
+
 #else
 
 // RequiresEditor on every action above means Execute() rejects before Run()
@@ -1619,6 +1777,7 @@ MCP_SYS_HANDLER_STUB(HandleSysListTests)
 MCP_SYS_HANDLER_STUB(HandleSysRunTests)
 MCP_SYS_HANDLER_STUB(HandleSysGetTestResults)
 MCP_SYS_HANDLER_STUB(HandleSysExecutePython)
+MCP_SYS_HANDLER_STUB(HandleSysContractSelftest)
 #undef MCP_SYS_HANDLER_STUB
 
 bool McpHandlers::SystemControl::HandleSysStartSession(

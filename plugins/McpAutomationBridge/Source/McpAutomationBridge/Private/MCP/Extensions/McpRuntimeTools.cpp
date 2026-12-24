@@ -39,6 +39,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "Kismet/GameplayStatics.h"
 #include "Settings/LevelEditorPlaySettings.h"
 #include "Components/LightComponentBase.h"
@@ -680,6 +681,7 @@ namespace McpRuntimeTools
 				B.String(TEXT("key"), TEXT("Key name (e.g. W, SpaceBar, LeftMouseButton)."));
 				B.String(TEXT("event"), TEXT("Input event: Pressed, Released (default Pressed)."));
 				B.Number(TEXT("axisValue"), TEXT("Axis value for axis-style input (default 1.0)."));
+				B.Required({TEXT("key")});
 			},
 			[](const TSharedPtr<FJsonObject>& Args) -> FMcpResult
 			{
@@ -711,13 +713,14 @@ namespace McpRuntimeTools
 				{
 					return FMcpResult::Error(TEXT("INVALID_KEY"), FString::Printf(TEXT("Unknown key '%s'"), *KeyName));
 				}
-				// The FInputKeyParams overload is deprecated in 5.6+ in favour of
-				// FInputKeyEventArgs, which requires a viewport/device/timestamp
-				// that a headless PIE session may not have. Keep the working
-				// overload local to this call and silence the deprecation warning.
-				PRAGMA_DISABLE_DEPRECATION_WARNINGS
-				PC->InputKey(FInputKeyParams(Key, Event, static_cast<double>(AxisValue)));
-				PRAGMA_ENABLE_DEPRECATION_WARNINGS
+				// Build a simulated key event directly (the FInputKeyParams overload
+				// is deprecated in 5.6+). A null viewport is fine for headless PIE.
+				FInputKeyEventArgs KeyArgs = FInputKeyEventArgs::CreateSimulated(Key, Event, static_cast<float>(AxisValue));
+				if (UGameViewportClient* GVC = World->GetGameViewport())
+				{
+					KeyArgs.Viewport = GVC->Viewport;
+				}
+				PC->InputKey(KeyArgs);
 				auto Data = MakeShared<FJsonObject>();
 				Data->SetStringField(TEXT("key"), KeyName);
 				Data->SetStringField(TEXT("event"), Event == IE_Released ? TEXT("Released") : TEXT("Pressed"));
@@ -728,7 +731,7 @@ namespace McpRuntimeTools
 #endif
 			});
 
-		Register(TEXT("pie_travel"), TEXT("Travel/open a level in the active PIE world (console 'open <map>')."),
+		Register(TEXT("pie_travel"), TEXT("Travel/open a level in the active PIE world via UGameplayStatics::OpenLevel."),
 			EMcpCallFlags::Mutating | EMcpCallFlags::NonTransactional,
 			[](FMcpSchemaBuilder& B)
 			{
@@ -997,13 +1000,17 @@ namespace McpRuntimeTools
 				FString Command = TEXT("profilegpu");
 				Args->TryGetStringField(TEXT("command"), Command);
 				if (Command.IsEmpty()) { Command = TEXT("profilegpu"); }
-				// Safety: only allow known profiling commands.
+				// Safety: only allow known profiling / stat console commands.
 				const FString Lower = Command.ToLower();
-				const bool bAllowed = Lower == TEXT("profilegpu") || Lower == TEXT("stat gpu") || Lower == TEXT("stat unit") || Lower == TEXT("stat scenerendering");
-				if (!bAllowed)
+				static const TSet<FString> AllowedCommands = {
+					TEXT("profilegpu"), TEXT("stat gpu"), TEXT("stat unit"), TEXT("stat unitgraph"),
+					TEXT("stat scenerendering"), TEXT("stat fps"), TEXT("stat memory"),
+					TEXT("stat rhi"), TEXT("stat game"), TEXT("stat ecs")
+				};
+				if (!AllowedCommands.Contains(Lower))
 				{
 					return FMcpResult::Error(TEXT("COMMAND_NOT_ALLOWED"),
-						TEXT("Only profilegpu/stat gpu/stat unit/stat scenerendering are allowed"));
+						TEXT("Only profilegpu/stat gpu/stat unit/stat unitgraph/stat scenerendering/stat fps/stat memory/stat rhi/stat game/stat ecs are allowed"));
 				}
 				UWorld* World = GetEditorWorld();
 				if (GEngine && World)

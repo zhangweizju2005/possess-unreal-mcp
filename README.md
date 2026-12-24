@@ -106,14 +106,19 @@ and [docs/epic-parity-integration-plan.md](docs/epic-parity-integration-plan.md)
   AdditionalProperties/NameLike/MaxLength/VectorShape/IntRange/AliasOf`),
   derived decls, `McpToolCatalog`, `McpToolPolicy`, `FMcpResult` + image blocks.
 - Transport: protocol negotiation (`2025-03-26`/`2025-06-18`/`2025-11-25`),
-  `?tools=all|core|compact`, discovery meta tools (`find_tools`, `describe_tool`,
-  `call_tool`, `enable_toolset`), `prompts/*` + `resources/*`, policy gate
+  `?tools=all|core|compact|ext`, discovery meta tools (`find_tools`, `describe_tool`,
+  `call_tool`, `enable_toolset` with domain validation and pack expansion),
+  `prompts/*` + `resources/*`, policy gate
   (`MCP_READONLY`, `MCP_DISABLE_DOMAINS`, `MCP_DISABLE_TOOLS`, `MCP_ALLOW_CODE_EXEC`).
 - Middleware: `McpDispatchPipeline` (Policy/PieSafety/Transaction + activity log),
   `system_control.batch { atomic: true }` rollback, `RegisterJsonFnTool`.
-- Runtime verification (`runtime` tool family): `pie_state`, `pie_start`,
-  `pie_stop`, `world_audit`, `ui_state`, `screenshot` (MCP image block),
-  `image_stats`.
+- Runtime verification (`runtime` tool family, 25 actions): PIE lifecycle
+  (`pie_state/pie_start/pie_stop/pie_actors/pie_input/pie_travel/pie_walk_to`),
+  audits (`world_audit/level_audit/ui_state/ui_input_audit/text_overflow_audit`),
+  UI interaction (`ui_click/ui_key`), capture (`screenshot` → MCP image block,
+  `image_stats`, `image_compare`, `widget_render`), savegames
+  (`savegame_get/savegame_set`), standalone game runs (`game_run/game_run_status`),
+  and performance (`perf_capture/perf_scene/perf_gpu_profile`).
 - Skills: `Resources/Skills/*/SKILL.md` served as prompts/resources
   ([docs/skills.md](docs/skills.md)).
 - Linux code-revision loop (`manage_code` tool family):

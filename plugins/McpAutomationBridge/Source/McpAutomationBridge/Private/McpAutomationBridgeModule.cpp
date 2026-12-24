@@ -1,5 +1,6 @@
 #include "ISettingsModule.h"
 #include "MCP/Extensions/McpRuntimeTools.h"
+#include "MCP/Extensions/McpRuntimeAuditTools.h"
 #include "MCP/Extensions/McpSkillsPrompts.h"
 #include "MCP/Extensions/McpCodeRevisionTools.h"
 #include "McpAutomationBridgeSettings.h"
@@ -43,6 +44,7 @@ public:
         // no-op afterwards. Registered here (module startup) before the native
         // transport is created by the subsystem.
         McpRuntimeTools::RegisterAll();
+        McpRuntimeAuditTools::RegisterAll();
         McpSkillsPrompts::Register();
         McpCodeRevisionTools::RegisterAll();
     }

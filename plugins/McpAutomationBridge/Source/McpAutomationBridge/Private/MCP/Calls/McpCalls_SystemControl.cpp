@@ -92,6 +92,11 @@ static void S_GetTestResults(FMcpSchemaBuilder& B)
 	B.String(TEXT("runId"), TEXT("Run identifier returned by run_tests; pass to get_test_results."));
 }
 
+static void S_ContractSelftest(FMcpSchemaBuilder& B)
+{
+	B.Bool(TEXT("includeDecls"), TEXT("contract_selftest: include the full per-action decl table (larger payload; default false)."));
+}
+
 static void S_ExecutePython(FMcpSchemaBuilder& B)
 {
 	B.String(TEXT("code"), TEXT("Python code to execute inline"))
@@ -319,6 +324,7 @@ MCP_SC_CALL(ListTests, "list_tests", McpHandlers::SystemControl::HandleSysListTe
 MCP_SC_CALL(RunTests, "run_tests", McpHandlers::SystemControl::HandleSysRunTests, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
 MCP_SC_CALL(GetTestResults, "get_test_results", McpHandlers::SystemControl::HandleSysGetTestResults, EMcpCallFlags::RequiresEditor)
 MCP_SC_CALL(ExecutePython, "execute_python", McpHandlers::SystemControl::HandleSysExecutePython, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating | EMcpCallFlags::CodeExec)
+MCP_SC_CALL(ContractSelftest, "contract_selftest", McpHandlers::SystemControl::HandleSysContractSelftest, EMcpCallFlags::None)
 MCP_SC_CALL(StartSession, "start_session", McpHandlers::SystemControl::HandleSysStartSession, EMcpCallFlags::RequiresEditor | EMcpCallFlags::Mutating)
 
 // Console delegations (McpAutomationBridge_SystemControlHandlers.cpp →
@@ -386,6 +392,7 @@ void McpRegisterSystemControlCalls()
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_RunTests>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_GetTestResults>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_ExecutePython>());
+	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_ContractSelftest>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_StartSession>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_ExecuteCommand>());
 	Registry.RegisterCall(MakeUnique<FMcpCall_SystemControl_SetCvar>());

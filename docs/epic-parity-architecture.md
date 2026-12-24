@@ -12,7 +12,7 @@ plugin remains the backbone: `McpToolSchema` is the pure contract kernel and
 | L0 Transport | `McpNativeTransport` | Pull-only HTTP `/mcp`: protocol negotiation (`2025-03-26`/`2025-06-18`/`2025-11-25`), session state, `prompts/*` and `resources/*`, image content blocks, meta-tool short-circuit |
 | L1 Contract kernel | `McpToolSchema` | schema constraints + derived decls (`McpDeriveDecl`), `McpToolCatalog`, `McpToolPolicy`, `FMcpResult`/`FMcpImageBlock`, `McpResourceRegistry` |
 | L2 Middleware | `MCP/Middleware` | `McpDispatchPipeline` with stages Policy(100) / Pie(200) / Precondition(300) / Transaction(400) / Execute(500) / Image(700) / Activity(800), plus Readback hooks (350 snapshot, 450 verify before the transaction commits) |
-| L3 Discovery | transport meta tools | `find_tools`, `describe_tool`, `call_tool`, `enable_toolset`; `?tools=core|all|compact|ext` |
+| L3 Discovery | transport meta tools | `find_tools`, `describe_tool`, `call_tool`, `enable_toolset` (validated domains; packs expand to domains incl. built-ins `play`, `actors`, `levels`, `assets`, `blueprint_authoring`, `data_tables`, `code`, `inspection`); `?tools=core|all|compact|ext` |
 | L4 Tool families | `MCP/Extensions` | `runtime.*` verification tools (WS-4), `manage_code.*` git/build tools (WS-6) via `McpJsonFnRegistry::RegisterJsonFnTool` |
 | L5 Skills | `Resources/Skills/*/SKILL.md` | served as MCP prompts (`prompts/list`/`get`) and resources (`possess://skills/<name>[/SKILL.md]`), plus built-in `possess://guide` |
 | L6 Tests | `tests/` | offline Python mirrors of the schema/docs lints, MCP smoke, protocol and runtime checks |
@@ -110,6 +110,14 @@ so the readback runs before the Transaction hook (400) commits or cancels:
   `system_control.set_project_setting`. Extensions register via
   `FMcpReadbackRegistry::Get().RegisterCheck`.
 
+## Contract selftest (`system_control.contract_selftest`)
+
+A read-only, in-editor contract check (mirrors `tests/contracts/vectors/*.json`
+offline): policy defaults, catalog coverage (22 canonical tools + all runtime
+actions), precondition refusal vectors, and built-in readback checks. Returns
+`{passed, failed, total, ok, checks[]}`; optional `includeDecls:true` adds a
+compact per-action decl table.
+
 ## Code execution gating
 
 `system_control.execute_python` carries `EMcpCallFlags::CodeExec`:
@@ -140,6 +148,16 @@ into MCP `image` content blocks and strips the internal key.
 | `ui_state` | Slate keyboard-focused widget type, modal/active-window state |
 | `screenshot` | captures PIE viewport (`game`) or active window (`window`/`auto`) to PNG; returns MCP image block + width/height/bytes/path (saved under `Saved/McpScreenshots`) |
 | `image_stats` | decodes a PNG (path or last screenshot) → mean R/G/B/luminance/saturation + 16-bucket histogram |
+| `pie_actors` / `pie_input` / `pie_travel` / `pie_walk_to` | PIE actor list, simulated key via `FInputKeyEventArgs::CreateSimulated`, level travel via `OpenLevel`, pawn teleport (x/y/z required) |
+| `game_run` / `game_run_status` | detached `-game` process with token-validated args; status includes process liveness + log `logSaysReady`/`logSaysExited` markers |
+| `perf_capture` / `perf_scene` / `perf_gpu_profile` | memory + frame stats, actor/ticking-component census, allowlisted profile/stat console commands |
+| `ui_click` / `ui_key` | UMG button click by name/label/tooltip (`event` broadcast or Slate `SimulateClick`); Slate key event with optional focus transfer |
+| `ui_input_audit` | legacy `UInputSettings` action/axis mapping summary + key conflict detection |
+| `widget_render` | render a Widget Blueprint / UserWidget class to PNG (needs a real RHI; cleanly refuses under `-nullrhi`) |
+| `text_overflow_audit` | measure TextBlocks with `FSlateFontMeasure` against slot width; wrapping/ScaleBox aware |
+| `savegame_get` / `savegame_set` | list/read slots; write UPROPERTY values via reflection with scratch-instance validation and disk readback; refused during PIE |
+| `level_audit` | hidden actors, idle static-mesh actors, placeholder/kit meshes (read-only) |
+| `image_compare` | per-pixel PNG difference (mean/max, % over tolerance, optional diff PNG) |
 
 ## Git + UBT + restart loop (`manage_code`)
 

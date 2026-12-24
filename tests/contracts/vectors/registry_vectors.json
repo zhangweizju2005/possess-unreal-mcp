@@ -1,0 +1,141 @@
+{
+  "description": "Registry contract: action exists in the published golden schema with the expected required params and annotations (offline, from tests/schema/tools-schema.golden.json; --live checks describe_tool).",
+  "cases": [
+    {
+      "name": "runtime.pie_start",
+      "tool": "runtime",
+      "action": "pie_start",
+      "family": "runtime",
+      "required": [],
+      "annotations": {
+        "mutating": true
+      }
+    },
+    {
+      "name": "runtime.pie_walk_to.requiredXYZ",
+      "tool": "runtime",
+      "action": "pie_walk_to",
+      "family": "runtime",
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "annotations": {
+        "mutating": true
+      }
+    },
+    {
+      "name": "runtime.screenshot",
+      "tool": "runtime",
+      "action": "screenshot",
+      "family": "runtime",
+      "required": [],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "runtime.widget_render",
+      "tool": "runtime",
+      "action": "widget_render",
+      "family": "runtime",
+      "required": [
+        "path"
+      ],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "runtime.ui_click",
+      "tool": "runtime",
+      "action": "ui_click",
+      "family": "runtime",
+      "required": [
+        "button"
+      ],
+      "annotations": {
+        "mutating": true
+      }
+    },
+    {
+      "name": "runtime.savegame_get",
+      "tool": "runtime",
+      "action": "savegame_get",
+      "family": "runtime",
+      "required": [],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "runtime.savegame_set",
+      "tool": "runtime",
+      "action": "savegame_set",
+      "family": "runtime",
+      "required": [
+        "slot",
+        "values"
+      ],
+      "annotations": {
+        "mutating": true
+      }
+    },
+    {
+      "name": "runtime.text_overflow_audit",
+      "tool": "runtime",
+      "action": "text_overflow_audit",
+      "family": "runtime",
+      "required": [
+        "path"
+      ],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "runtime.level_audit",
+      "tool": "runtime",
+      "action": "level_audit",
+      "family": "runtime",
+      "required": [],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "runtime.image_compare",
+      "tool": "runtime",
+      "action": "image_compare",
+      "family": "runtime",
+      "required": [
+        "a",
+        "b"
+      ],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "system_control.contract_selftest",
+      "tool": "system_control",
+      "action": "contract_selftest",
+      "family": "canonical",
+      "required": [],
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "manage_code.run_ubt.requiredTarget",
+      "tool": "manage_code",
+      "action": "run_ubt",
+      "family": "manage_code",
+      "required": [],
+      "annotations": {
+        "mutating": true
+      }
+    }
+  ]
+}

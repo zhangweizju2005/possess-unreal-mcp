@@ -1,0 +1,11 @@
+{
+  "description": "Readback registry contract: built-in checks and middleware order (offline checks the source contract; --live verifies readback in response data).",
+  "readback_checks": [
+    {"tool": "system_control", "action": "set_cvar", "reversible": false},
+    {"tool": "control_actor", "action": "set_transform", "reversible": true},
+    {"tool": "control_actor", "action": "set_visibility", "reversible": true},
+    {"tool": "control_actor", "action": "spawn", "reversible": true},
+    {"tool": "system_control", "action": "set_project_setting", "reversible": false}
+  ],
+  "hook_order": {"snapshot": 350, "transaction": 400, "verify": 450}
+}

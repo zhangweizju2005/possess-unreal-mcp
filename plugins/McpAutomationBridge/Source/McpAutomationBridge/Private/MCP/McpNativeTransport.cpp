@@ -1778,8 +1778,9 @@ FString FMcpNativeTransport::HandleToolsList(const TSharedPtr<FJsonValue>& Id, c
 	{
 		AppendExtensionFamilies(EnabledDomains, /*bFilterByDomain=*/false);
 	}
-	else if (Mode == TEXT("core"))
+	else if (Mode == TEXT("core") || Mode == TEXT("all"))
 	{
+		// Session domains enabled via enable_toolset become visible in core/all too.
 		AppendExtensionFamilies(EnabledDomains, /*bFilterByDomain=*/true);
 	}
 
@@ -2100,24 +2101,107 @@ void FMcpNativeTransport::HandleToolsCall(
 				FString Domain; FString Pack;
 				Arguments->TryGetStringField(TEXT("domain"), Domain);
 				Arguments->TryGetStringField(TEXT("pack"), Pack);
-				const FString Target = !Domain.IsEmpty() ? Domain : Pack;
-				if (Target.IsEmpty())
+				Domain = Domain.TrimStartAndEnd();
+				Pack = Pack.TrimStartAndEnd();
+				if (!Domain.IsEmpty() && !Pack.IsEmpty())
+				{
+					SendMetaResult(false, TEXT("pass either 'domain' or 'pack', not both"), nullptr, TEXT("INVALID_PARAMS"));
+					return;
+				}
+				if (Domain.IsEmpty() && Pack.IsEmpty())
 				{
 					SendMetaResult(false, TEXT("enable_toolset requires 'domain' or 'pack'"), nullptr, TEXT("INVALID_PARAMS"));
 					return;
 				}
-				if (!EnableSessionDomain(SessionId, Target))
+
+				// Resolve to one or more domains. A known domain enables itself; a
+				// known pack expands to the domains of its member entries.
+				TArray<FString> Targets;
+				const TArray<FString> KnownDomains = Catalog->Domains();
+				const TArray<FString> KnownPacks = Catalog->Packs();
+				if (!Domain.IsEmpty())
 				{
-					SendMetaResult(false, TEXT("session not found"), nullptr, TEXT("INVALID_SESSION"));
-					return;
+					bool bKnown = KnownDomains.ContainsByPredicate([&Domain](const FString& D)
+					{
+						return D.Equals(Domain, ESearchCase::IgnoreCase);
+					});
+					if (!bKnown && (Domain.Equals(TEXT("runtime"), ESearchCase::IgnoreCase) ||
+						Domain.Equals(TEXT("manage_code"), ESearchCase::IgnoreCase)))
+					{
+						bKnown = true;
+					}
+					if (!bKnown)
+					{
+						// Domain may also be a tool name of a registered family.
+						for (const auto& E : Catalog->Entries())
+						{
+							if (E.IsValid() && E->Tool.Equals(Domain, ESearchCase::IgnoreCase)) { bKnown = true; break; }
+						}
+					}
+					if (!bKnown)
+					{
+						const FString AvailableJson = FString::Join(KnownDomains, TEXT(","));
+						SendMetaResult(false, FString::Printf(TEXT("unknown domain '%s' (known: %s)"), *Domain, *AvailableJson.Left(300)), nullptr, TEXT("UNKNOWN_DOMAIN"));
+						return;
+					}
+					Targets.Add(Domain);
+				}
+				else
+				{
+					// 1) Catalog-declared packs (action Pack annotation), then
+					// 2) built-in UEAgent-style capability packs mapped to the
+					//    canonical/extension families this bridge provides.
+					for (const auto& E : Catalog->Entries())
+					{
+						if (E.IsValid() && E->Pack.Equals(Pack, ESearchCase::IgnoreCase) && !E->Domain.IsEmpty())
+						{
+							Targets.AddUnique(E->Domain);
+						}
+					}
+					if (Targets.Num() == 0)
+					{
+						static const TMap<FString, TArray<FString>> BuiltinPacks = {
+							{TEXT("play"), {TEXT("runtime")}},
+							{TEXT("actors"), {TEXT("control_actor"), TEXT("inspect")}},
+							{TEXT("levels"), {TEXT("manage_level"), TEXT("control_editor")}},
+							{TEXT("assets"), {TEXT("manage_asset")}},
+							{TEXT("blueprint_authoring"), {TEXT("manage_blueprint"), TEXT("inspect")}},
+							{TEXT("data_tables"), {TEXT("manage_asset")}},
+							{TEXT("code"), {TEXT("manage_code")}},
+							{TEXT("inspection"), {TEXT("inspect")}}
+						};
+						if (const TArray<FString>* Found = BuiltinPacks.Find(Pack.ToLower()))
+						{
+							Targets = *Found;
+						}
+					}
+					if (Targets.Num() == 0)
+					{
+						FString KnownList = FString::Join(KnownPacks, TEXT(","));
+						if (!KnownList.IsEmpty()) KnownList += TEXT(",");
+						KnownList += TEXT("actors,levels,assets,play,blueprint_authoring,data_tables,code,inspection");
+						SendMetaResult(false, FString::Printf(TEXT("unknown pack '%s' (known packs: %s)"), *Pack, *KnownList), nullptr, TEXT("UNKNOWN_PACK"));
+						return;
+					}
+				}
+
+				for (const FString& T : Targets)
+				{
+					if (!EnableSessionDomain(SessionId, T))
+					{
+						SendMetaResult(false, TEXT("session not found"), nullptr, TEXT("INVALID_SESSION"));
+						return;
+					}
 				}
 				auto Data = MakeShared<FJsonObject>();
-				Data->SetStringField(TEXT("enabled"), Target);
-				const TArray<FString> Domains = Catalog->Domains();
-				TArray<TSharedPtr<FJsonValue>> DomArr;
-				for (const FString& D : Domains) DomArr.Add(MakeShared<FJsonValueString>(D));
-				Data->SetArrayField(TEXT("domains"), DomArr);
-				SendMetaResult(true, FString::Printf(TEXT("enabled domain '%s' for this session"), *Target), Data, FString());
+				Data->SetStringField(TEXT("enabled"), Domain.IsEmpty() ? Pack : Domain);
+				Data->SetStringField(TEXT("kind"), Domain.IsEmpty() ? TEXT("pack") : TEXT("domain"));
+				TArray<TSharedPtr<FJsonValue>> TargetArr;
+				for (const FString& T : Targets) TargetArr.Add(MakeShared<FJsonValueString>(T));
+				Data->SetArrayField(TEXT("enabledDomains"), TargetArr);
+				SendMetaResult(true, FString::Printf(TEXT("enabled %s '%s' (%d domain(s))"),
+					Domain.IsEmpty() ? TEXT("pack") : TEXT("domain"), Domain.IsEmpty() ? *Pack : *Domain, Targets.Num()),
+					Data, FString());
 				return;
 			}
 			if (ToolName == TEXT("call_tool"))

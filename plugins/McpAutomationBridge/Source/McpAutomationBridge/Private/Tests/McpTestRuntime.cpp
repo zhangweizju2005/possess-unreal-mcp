@@ -29,7 +29,11 @@ bool FMcpRuntimeRegistrationsTest::RunTest(const FString& Parameters)
 		TEXT("pie_input"), TEXT("pie_travel"), TEXT("pie_walk_to"),
 		TEXT("world_audit"), TEXT("ui_state"), TEXT("screenshot"), TEXT("image_stats"),
 		TEXT("game_run"), TEXT("game_run_status"),
-		TEXT("perf_capture"), TEXT("perf_scene"), TEXT("perf_gpu_profile")
+		TEXT("perf_capture"), TEXT("perf_scene"), TEXT("perf_gpu_profile"),
+		TEXT("ui_click"), TEXT("ui_key"), TEXT("ui_input_audit"),
+		TEXT("widget_render"), TEXT("text_overflow_audit"),
+		TEXT("savegame_get"), TEXT("savegame_set"),
+		TEXT("level_audit"), TEXT("image_compare")
 	};
 
 	for (const TCHAR* Action : Expected)
@@ -70,6 +74,31 @@ bool FMcpRuntimeRegistrationsTest::RunTest(const FString& Parameters)
 
 	// Code execution is opt-in by default.
 	TestFalse(TEXT("code exec denied by default"), FMcpPolicyConfig().bAllowCodeExec);
+
+	// runtime-ui/audit family: required params and code-exec/read-only flags.
+	const FMcpCallDecl* ClickDecl = FMcpCallRegistry::Get().FindDecl(TEXT("runtime"), TEXT("ui_click"));
+	if (TestNotNull(TEXT("ui_click decl"), ClickDecl))
+	{
+		const FMcpParamDecl* Btn = ClickDecl->Params.FindByPredicate(
+			[](const FMcpParamDecl& P) { return P.Name && FString(P.Name) == TEXT("button"); });
+		if (TestNotNull(TEXT("ui_click.button declared"), Btn))
+		{
+			TestTrue(TEXT("ui_click.button required"), Btn->bRequired);
+		}
+		TestTrue(TEXT("ui_click mutating"), EnumHasAnyFlags(ClickDecl->Flags, EMcpCallFlags::Mutating));
+	}
+	const FMcpCallDecl* SetDecl = FMcpCallRegistry::Get().FindDecl(TEXT("runtime"), TEXT("savegame_set"));
+	if (TestNotNull(TEXT("savegame_set decl"), SetDecl))
+	{
+		TestTrue(TEXT("savegame_set mutating"), EnumHasAnyFlags(SetDecl->Flags, EMcpCallFlags::Mutating));
+	}
+	const FMcpCallDecl* CompareDecl = FMcpCallRegistry::Get().FindDecl(TEXT("runtime"), TEXT("image_compare"));
+	if (TestNotNull(TEXT("image_compare decl"), CompareDecl))
+	{
+		TestTrue(TEXT("image_compare reads only"), !EnumHasAnyFlags(CompareDecl->Flags, EMcpCallFlags::Mutating));
+	}
+	const FMcpCallDecl* SelftestDecl = FMcpCallRegistry::Get().FindDecl(TEXT("system_control"), TEXT("contract_selftest"));
+	TestNotNull(TEXT("system_control.contract_selftest decl"), SelftestDecl);
 	return true;
 }
 
