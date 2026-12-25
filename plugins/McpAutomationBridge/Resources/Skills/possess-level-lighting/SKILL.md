@@ -8,13 +8,13 @@ description: Set up and verify lighting in an Unreal level with Possess MCP tool
 ## Steps
 
 1. **Inspect** the existing level: `inspect` action `runtime_report` or
-   `get_level_details` (actor counts) plus `runtime.world_audit` for lights/cameras.
+   `manage_level` action `validate_level` (actor counts) plus `runtime.world_audit` for lights/cameras.
 2. **Place lights**: `control_actor` action `spawn` with `StaticMeshActor`-style
    types or `build_environment` light actions; set transforms with `set_transform`.
 3. **Sky / atmosphere**: `build_environment` sky/atmosphere/fog actions and
    directional light rotation via `control_actor` `set_transform`.
 4. **Exposure**: `control_actor` / `manage_asset` property setters for post-process
-   volume exposure (use `get_property` first to avoid blind writes).
+   volume exposure (use `get_asset_properties` first to avoid blind writes).
 5. **Build**: trigger lighting build actions; wait for completion before capture.
 
 ## Verify

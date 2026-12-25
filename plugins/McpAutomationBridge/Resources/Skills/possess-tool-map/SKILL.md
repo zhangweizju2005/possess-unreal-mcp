@@ -5,8 +5,9 @@ description: Find the right Possess MCP tool/action for an Unreal task (Blueprin
 
 # Possess tool map
 
-The Possess bridge exposes 22 canonical tool families plus discovery meta tools.
-Do not guess action names: search the catalog, describe the action, then call it.
+The Possess bridge exposes 22 canonical tool families plus 2 extension families
+(runtime, manage_code) and 4 discovery meta tools. Do not guess action names:
+search the catalog, describe the action, then call it.
 
 ## Steps
 
@@ -17,7 +18,8 @@ Do not guess action names: search the catalog, describe the action, then call it
 3. **Call**: `call_tool { "name": "<tool>.<action>", "arguments": { ... } }`
    (equivalent to `tools/call` with the action in arguments).
 4. **Modes**: `tools/list?tools=core` lists the core families plus the 4 meta
-   tools; `?tools=compact` trims schemas. `enable_toolset` adds a domain to the
+   tools and any session-enabled extension families; `?tools=compact` trims schemas;
+   `?tools=ext` lists extension families only. `enable_toolset` adds a domain to the
    current session.
 5. **Batch**: `system_control.batch { calls: [...], atomic: true }` runs up to 64
    small calls in one undo transaction (any failure rolls back all mutations).

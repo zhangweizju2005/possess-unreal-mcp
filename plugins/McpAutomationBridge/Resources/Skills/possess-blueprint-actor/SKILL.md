@@ -12,7 +12,7 @@ graph, a clean compile, and one instance placed in the level.
 
 1. **Plan** components (mesh, collision, lights) and logic (events -> actions).
    Name the Blueprint `BP_<Thing>`; pick a folder like `/Game/Blueprints`.
-2. **Create**: `manage_blueprint` action `create_blueprint` with `name`,
+2. **Create**: `manage_blueprint` action `create` with `name`,
    `parent_class` (`Actor`), and `path`. The action is transactional.
 3. **Components**: `manage_blueprint` action `add_component` for each component
    (`component_type` e.g. `StaticMesh`, `Box`, `Sphere`, `PointLight`, plus
@@ -20,13 +20,13 @@ graph, a clean compile, and one instance placed in the level.
 4. **Graph**: author nodes/pins with the Blueprint graph actions
    (`add_node`, `connect_nodes`, `set_pin_default`, or `write_graph_dsl`/`read_graph_dsl`).
    Read the graph first with `read_graph_dsl` instead of guessing pin names.
-5. **Compile**: `manage_blueprint` action `compile_blueprint` (or
+5. **Compile**: `manage_blueprint` action `compile` (or
    `inspect` actions to read errors); fix until it reports success with no errors.
-6. **Place**: `control_actor` action `spawn_blueprint` with the asset path and a
+6. **Place**: `control_actor` action `spawn` with the asset path and a
    location in view of the camera.
 
 ## Verify
 
-- `compile_blueprint` succeeds with no errors.
+- `compile` succeeds with no errors.
 - `inspect` (`runtime_report` / `get_blueprint_details`) confirms the placed actor
   exists with the expected components.
